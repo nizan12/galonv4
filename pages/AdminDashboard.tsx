@@ -944,7 +944,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ user, onUpdateUser, ini
     const start = (current - 1) * ITEMS_PER_PAGE + 1;
     const end = Math.min(totalItems, current * ITEMS_PER_PAGE);
     return (
-      <div className="flex items-center justify-between px-4 py-3 border-t border-slate-100 bg-white text-xs text-slate-500">
+      <div className="flex items-center justify-between px-4 py-3 border-t border-slate-100 bg-white rounded-b-xl text-xs text-slate-500">
         <span className="tabular-nums">
           Menampilkan <strong className="text-slate-700 font-medium">{start}-{end}</strong> dari <strong className="text-slate-700 font-medium">{totalItems}</strong>
         </span>
@@ -1397,7 +1397,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ user, onUpdateUser, ini
 
           {/* ================= KAMAR ================= */}
           {section === 'rooms' && (
-            <div className="bg-white border border-slate-200 rounded-xl overflow-x-clip">
+            <div className="bg-white border border-slate-200 rounded-xl overflow-clip">
               <div className="p-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <GlassInput
                   size="lg"
@@ -1487,7 +1487,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ user, onUpdateUser, ini
 
           {/* ================= PENGGUNA ================= */}
           {section === 'users' && (
-            <div className="bg-white border border-slate-200 rounded-xl overflow-x-clip">
+            <div className="bg-white border border-slate-200 rounded-xl overflow-clip">
               <div className="p-4 border-b border-slate-100 flex flex-col md:flex-row md:items-center gap-3">
                 <GlassInput
                   size="lg"
@@ -1635,7 +1635,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ user, onUpdateUser, ini
 
           {/* ================= PESANAN KURIR ================= */}
           {section === 'deliveries' && (
-            <div className="bg-white border border-slate-200 rounded-xl overflow-x-clip">
+            <div className="bg-white border border-slate-200 rounded-xl overflow-clip">
               <div className="p-4 border-b border-slate-100 flex flex-col md:flex-row md:items-center gap-3">
                 <GlassInput
                   size="lg"
@@ -1746,7 +1746,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ user, onUpdateUser, ini
 
           {/* ================= RIWAYAT PEMBELIAN ================= */}
           {section === 'purchases' && (
-            <div className="bg-white border border-slate-200 rounded-xl overflow-x-clip">
+            <div className="bg-white border border-slate-200 rounded-xl overflow-clip">
               <div className="p-4 border-b border-slate-100 flex flex-col md:flex-row md:items-center gap-3">
                 <GlassInput
                   size="lg"

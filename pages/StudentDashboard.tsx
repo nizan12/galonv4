@@ -844,7 +844,7 @@ const StudentDashboard: React.FC<StudentDashboardProps> = ({ user }) => {
           </div>
 
           {/* Current Month Purchases Table */}
-          <div className="bg-white border border-slate-200 rounded-xl overflow-x-clip">
+          <div className="bg-white border border-slate-200 rounded-xl overflow-clip">
             <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
               <h2 className="text-sm font-semibold text-slate-900">Riwayat pembelian bulan ini</h2>
               <GlassButton
