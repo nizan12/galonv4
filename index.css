@@ -99,3 +99,60 @@ body {
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
+
+/* GlassPopover-style spring motion safe for WebGL2 GlassCard */
+.glass-modal-popover {
+  transform-origin: center;
+  scale: 1;
+  opacity: 1;
+  transition:
+    opacity 0.2s ease-out,
+    scale 0.48s linear(0, 0.12, 0.34, 0.59, 0.8, 0.94, 1.03, 1.06, 1.05, 1.03, 1.005, 0.996, 0.996, 1);
+}
+
+.glass-modal-popover[data-starting-style] {
+  scale: 0.84;
+  opacity: 0;
+}
+
+.glass-modal-popover[data-ending-style] {
+  scale: 0.88;
+  opacity: 0;
+  transition:
+    opacity 0.18s cubic-bezier(0.32, 0.72, 0, 1),
+    scale 0.18s cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .glass-modal-popover,
+  .glass-modal-popover[data-starting-style],
+  .glass-modal-popover[data-ending-style] {
+    scale: 1;
+    transition: opacity 0.15s ease-out;
+  }
+}
+
+/* Keep inputs & select triggers inside modals solid instead of refracting through the modal's data-glass-skip */
+.glass-modal-popover [data-glass-host]:not([role="radiogroup"]):has(input:not([type="radio"])),
+.glass-modal-popover [data-glass-host][aria-haspopup] {
+  background-color: #ffffff !important;
+  border: 1px solid rgba(15, 23, 42, 0.14) !important;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05) !important;
+}
+
+.glass-modal-popover [data-glass-host]:not([role="radiogroup"]):has(input:not([type="radio"])) > canvas,
+.glass-modal-popover [data-glass-host][aria-haspopup] > canvas {
+  opacity: 0 !important;
+}
+
+.glass-modal-popover [data-glass-host]:not([role="radiogroup"]):has(input:not([type="radio"]):focus) {
+  border-color: #2563eb !important;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14) !important;
+}
+
+/* Keep dropdown option lists crisp and opaque over modal/page backdrops */
+[data-glass-popup] [role="listbox"],
+[data-glass-popup] [data-glass-list] {
+  background-color: rgba(255, 255, 255, 0.94);
+  border-radius: 20px;
+}

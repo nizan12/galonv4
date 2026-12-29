@@ -26,7 +26,7 @@ const Modal: React.FC<ModalProps> = ({ isOpen, onClose, title, children, maxWidt
       <GlassDialogContent
         tint={0.88}
         blur={20}
-        className={`w-[calc(100%-2rem)]! ${maxWidth} rounded-[28px]! p-6! text-slate-900`}
+        className={`glass-modal-popover w-[calc(100%-2rem)]! ${maxWidth} rounded-[28px]! p-6! text-slate-900`}
       >
         <div className="shrink-0 flex items-center justify-between gap-4 pb-3 border-b border-slate-900/10">
           <GlassDialogTitle className="text-base font-semibold text-slate-900 truncate">

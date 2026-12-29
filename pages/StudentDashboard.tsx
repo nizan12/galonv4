@@ -1056,9 +1056,9 @@ const StudentDashboard: React.FC<StudentDashboardProps> = ({ user }) => {
       {/* Confirm Purchase Modal */}
       <Modal isOpen={isMethodModalOpen} onClose={() => setIsMethodModalOpen(false)} title="Konfirmasi pembelian galon" maxWidth="max-w-2xl">
         <div className="space-y-5">
-          <div className="space-y-3">
+          <div className="space-y-2">
             <p className="text-xs font-medium text-slate-700">Jenis galon</p>
-            <div className="overflow-x-auto no-scrollbar py-2 -my-2 px-1 -mx-1">
+            <div className="overflow-x-auto sm:overflow-visible no-scrollbar py-5 -my-5 px-3 -mx-3">
               <GlassTabs
                 aria-label="Jenis galon"
                 value={gallonType}
@@ -1076,19 +1076,20 @@ const StudentDashboard: React.FC<StudentDashboardProps> = ({ user }) => {
                 ]}
               />
             </div>
-            <div>
-              <label className="text-xs font-medium text-slate-700 mb-1.5 block">Biaya galon (Rp)</label>
-              <GlassInput
-                size="md"
-                type="number"
-                start={<span className="text-xs font-semibold">Rp</span>}
-                value={String(purchaseCost)}
-                onValueChange={(next) => setPurchaseCost(Number(next) || 0)}
-                clearable={false}
-                className="w-full"
-                inputClassName="tabular-nums"
-              />
-            </div>
+          </div>
+
+          <div className="space-y-2">
+            <label className="text-xs font-medium text-slate-700 block">Biaya galon (Rp)</label>
+            <GlassInput
+              size="md"
+              type="number"
+              start={<span className="text-xs font-semibold">Rp</span>}
+              value={String(purchaseCost)}
+              onValueChange={(next) => setPurchaseCost(Number(next) || 0)}
+              clearable={false}
+              className="w-full"
+              inputClassName="tabular-nums"
+            />
           </div>
 
           <div className="space-y-2">
