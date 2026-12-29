@@ -1,41 +1,115 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    
-    // Function to check if user is admin
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function currentUser() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
     function isAdmin() {
-      return request.auth != null && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+      return isSignedIn() && currentUser().role == 'admin';
+    }
+
+    function isCourier() {
+      return isSignedIn() && currentUser().role == 'tukang_galon';
+    }
+
+    function isSameRoom(roomId) {
+      return isSignedIn()
+        && roomId != null
+        && currentUser().roomId == roomId;
     }
 
     // Users collection rules
     match /users/{userId} {
-      allow read: if request.auth != null;
-      allow write: if request.auth != null && (request.auth.uid == userId || isAdmin());
+      allow read: if isSignedIn();
+
+      allow create: if isAdmin() || (
+        isSignedIn()
+        && request.auth.uid == userId
+        && request.resource.data.role == 'student'
+        && request.resource.data.roomId == null
+        && request.resource.data.bypassDebt == 0
+        && request.resource.data.skipCredits == 0
+      );
+
+      allow update: if isAdmin()
+        || (
+          isSignedIn()
+          && request.auth.uid == userId
+          && !request.resource.data.diff(resource.data).affectedKeys()
+            .hasAny(['role', 'uid', 'email', 'roomId', 'maxBypassQuota', 'turnOrder'])
+        )
+        || (
+          resource.data.roomId != null
+          && isSameRoom(resource.data.roomId)
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['skipCredits', 'bypassDebt', 'helpedBy', 'borrowedFrom'])
+        );
+
+      allow delete: if isAdmin();
     }
 
     // Rooms collection rules
     match /rooms/{roomId} {
-      allow read: if request.auth != null;
-      allow write: if request.auth != null;
+      allow read: if isSignedIn();
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin()
+        || (
+          isSameRoom(roomId)
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['currentTurnIndex', 'cycleCount', 'lastBypasserUid', 'waterStatus', 'waterReportedBy', 'waterReportedAt'])
+        )
+        || (
+          isCourier()
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['waterStatus', 'waterReportedBy', 'waterReportedAt'])
+        );
     }
 
     // Purchases collection rules
     match /purchases/{purchaseId} {
-      allow read: if request.auth != null;
-      allow create: if request.auth != null;
-      allow update: if request.auth != null;
+      allow read: if isSignedIn();
+      allow create: if isAdmin() || (
+        isSignedIn()
+        && request.resource.data.buyerUid == request.auth.uid
+        && isSameRoom(request.resource.data.roomId)
+      );
+      allow update: if isAdmin() || (
+        isCourier()
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['deliveryProofUrls'])
+      );
       allow delete: if isAdmin();
     }
 
     // Delivery orders collection rules
     match /delivery_orders/{orderId} {
-      allow read: if request.auth != null;
-      allow create: if request.auth != null;
-      allow update: if request.auth != null;
+      allow read: if isSignedIn();
+      allow create: if isAdmin() || (
+        isSignedIn()
+        && request.resource.data.buyerUid == request.auth.uid
+        && isSameRoom(request.resource.data.roomId)
+      );
+      allow update: if isAdmin()
+        || (
+          (resource.data.buyerUid == request.auth.uid || isSameRoom(resource.data.roomId))
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['status', 'completedAt', 'cancelReason'])
+        )
+        || (
+          isCourier()
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['status', 'tukangGalonUid', 'tukangGalonName', 'deliveryProofUrls', 'deliveredAt'])
+        );
       allow delete: if isAdmin();
     }
 
-    // Settings collection rules
+    // Settings collection rules (public read needed for login logo)
     match /settings/{settingId} {
       allow read: if true;
       allow write: if isAdmin();

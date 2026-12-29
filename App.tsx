@@ -45,12 +45,11 @@ const App: React.FC = () => {
           if (userDoc.exists()) {
             setUser({ ...userDoc.data(), uid: authUser.uid } as UserProfile);
           } else {
-            const isDefaultAdmin = authUser.email === 'admin@aqua.com';
             const newUser: UserProfile = {
               uid: authUser.uid,
               email: authUser.email || '',
-              displayName: isDefaultAdmin ? 'Super Admin' : (authUser.displayName || 'New User'),
-              role: isDefaultAdmin ? 'admin' : 'student',
+              displayName: authUser.displayName || 'New User',
+              role: 'student',
               roomId: null,
               turnOrder: 0,
               bypassQuota: 3,

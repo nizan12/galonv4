@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { signOut } from '@firebase/auth';
-import { auth, db } from '../firebase';
+import { auth, db, firebaseConfig } from '../firebase';
 import {
   collection,
   onSnapshot,
@@ -54,15 +54,6 @@ import {
   Users,
   X
 } from 'lucide-react';
-
-const firebaseConfig = {
-  apiKey: 'REMOVED_FIREBASE_API_KEY',
-  authDomain: 'splitbillgalonschedule.firebaseapp.com',
-  projectId: 'splitbillgalonschedule',
-  storageBucket: 'splitbillgalonschedule.firebasestorage.app',
-  messagingSenderId: '790325290130',
-  appId: '1:790325290130:web:d79d0f39bdff31bec8b24b'
-};
 
 type AdminSection = 'overview' | 'rooms' | 'users' | 'deliveries' | 'purchases' | 'settings' | 'profile';
 type SortDir = 'asc' | 'desc';

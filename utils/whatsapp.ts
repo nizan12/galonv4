@@ -1,46 +1,53 @@
-/**
- * GalonAsrama WhatsApp Utility using Fonnte API
- */
+import { auth } from '../firebase';
 
-const FONNTE_API_KEY = 'REMOVED_FONNTE_KEY';
+/**
+ * GalonAsrama WhatsApp Utility.
+ * Sends messages through a server-side endpoint (/api/send-wa) so the Fonnte API key
+ * is never exposed in the client bundle.
+ */
+const WA_ENDPOINT = import.meta.env.VITE_WA_API_ENDPOINT || '/api/send-wa';
 
 export const sendWA = async (target: string, message: string) => {
   if (!target || target === '-' || target.trim() === '') return;
 
-  // 1. Bersihkan semua karakter non-digit (menghapus +, spasi, dash, dll)
   let cleaned = target.replace(/\D/g, '');
-
-  // 2. Normalisasi awalan ke 62
-  // Jika mulai dengan 08..., ganti 0 menjadi 62
   if (cleaned.startsWith('0')) {
     cleaned = '62' + cleaned.slice(1);
-  }
-  // Jika sudah mulai dengan 62..., biarkan
-  // Jika tidak mulai dengan 62 dan bukan 0, tambahkan 62 di depan
-  else if (!cleaned.startsWith('62')) {
+  } else if (!cleaned.startsWith('62')) {
     cleaned = '62' + cleaned;
   }
 
+  const currentUser = auth.currentUser;
+  if (!currentUser) {
+    console.warn('WhatsApp notification skipped: user not authenticated');
+    return;
+  }
+
   try {
-    const response = await fetch('https://api.fonnte.com/send', {
+    const idToken = await currentUser.getIdToken();
+    const response = await fetch(WA_ENDPOINT, {
       method: 'POST',
       headers: {
-        'Authorization': FONNTE_API_KEY,
-        'Content-Type': 'application/json'
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`
       },
       body: JSON.stringify({
         target: cleaned,
-        message: message,
-        countryCode: '62'
+        message
       })
     });
 
+    if (!response.ok) {
+      console.warn('WhatsApp endpoint unavailable or rejected request:', response.status);
+      return;
+    }
+
     const result = await response.json();
-    if (!result.status) {
-      console.error('Fonnte API Error:', result.reason);
+    if (!result?.status) {
+      console.error('WhatsApp API Error:', result?.reason);
     }
     return result;
   } catch (error) {
-    console.error('Failed to connect to Fonnte:', error);
+    console.warn('Failed to reach WhatsApp notification endpoint:', error);
   }
 };
