@@ -1,60 +1,156 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { db } from '../firebase';
-import { collection, onSnapshot, doc, updateDoc, deleteDoc, addDoc, setDoc, arrayUnion, arrayRemove, query, orderBy, where, writeBatch, increment, deleteField } from 'firebase/firestore';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { signOut } from '@firebase/auth';
+import { auth, db } from '../firebase';
+import {
+  collection,
+  onSnapshot,
+  doc,
+  updateDoc,
+  deleteDoc,
+  addDoc,
+  setDoc,
+  arrayUnion,
+  arrayRemove,
+  query,
+  orderBy,
+  writeBatch,
+  increment,
+  serverTimestamp
+} from 'firebase/firestore';
 import { initializeApp, deleteApp } from '@firebase/app';
-import { getAuth, createUserWithEmailAndPassword, sendPasswordResetEmail } from '@firebase/auth';
-import { UserProfile, Room, PurchaseHistory, UserRole, AppSettings, InteractionRecord } from '../types';
+import { getAuth, createUserWithEmailAndPassword } from '@firebase/auth';
+import { UserProfile, Room, PurchaseHistory, DeliveryOrder, UserRole } from '../types';
 import Modal from '../components/Modal';
 import AnimatedSelect from '../components/AnimatedSelect';
 import { useToast } from '../context/ToastContext';
 import { useApp } from '../App';
+import Profile from './Profile';
+import { GlassButton, GlassActionButton } from '@/components/liquid-glass';
+import { GlassInput } from '@/components/liquid-glass/glass-input';
+import { Switch } from '@/components/liquid-glass/controls/Switch';
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  Building2,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  Droplets,
+  Eye,
+  FastForward,
+  Image as ImageIcon,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  Pencil,
+  Plus,
+  Receipt,
+  Search,
+  Settings,
+  Trash2,
+  Truck,
+  Users,
+  X
+} from 'lucide-react';
 
 const firebaseConfig = {
-  apiKey: "REMOVED_FIREBASE_API_KEY",
-  authDomain: "splitbillgalonschedule.firebaseapp.com",
-  projectId: "splitbillgalonschedule",
-  storageBucket: "splitbillgalonschedule.firebasestorage.app",
-  messagingSenderId: "790325290130",
-  appId: "1:790325290130:web:d79d0f39bdff31bec8b24b",
+  apiKey: 'REMOVED_FIREBASE_API_KEY',
+  authDomain: 'splitbillgalonschedule.firebaseapp.com',
+  projectId: 'splitbillgalonschedule',
+  storageBucket: 'splitbillgalonschedule.firebasestorage.app',
+  messagingSenderId: '790325290130',
+  appId: '1:790325290130:web:d79d0f39bdff31bec8b24b'
 };
 
-const ITEMS_PER_PAGE = 8;
+type AdminSection = 'overview' | 'rooms' | 'users' | 'deliveries' | 'purchases' | 'settings' | 'profile';
+type SortDir = 'asc' | 'desc';
 
-const AdminDashboard: React.FC = () => {
+const ITEMS_PER_PAGE = 10;
+
+const sortRoomMembers = (list: UserProfile[]) =>
+  [...list].sort((a, b) => ((a.turnOrder || 0) - (b.turnOrder || 0)) || a.uid.localeCompare(b.uid));
+
+interface AdminDashboardProps {
+  user: UserProfile;
+  onUpdateUser?: (updated: UserProfile) => void;
+  initialSection?: AdminSection;
+}
+
+const AdminDashboard: React.FC<AdminDashboardProps> = ({ user, onUpdateUser, initialSection }) => {
+  const navigate = useNavigate();
   const { showToast } = useToast();
   const { settings } = useApp();
-  const [activeTab, setActiveTab] = useState<'users' | 'rooms' | 'settings'>('users');
-  const [viewType, setViewType] = useState<'cards' | 'table'>('cards');
-  const [roomModalTab, setRoomModalTab] = useState<'members' | 'history' | 'insights'>('members');
+
+  const [section, setSection] = useState<AdminSection>(initialSection || 'overview');
+
+  useEffect(() => {
+    if (initialSection) setSection(initialSection);
+  }, [initialSection]);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [rooms, setRooms] = useState<Room[]>([]);
   const [purchases, setPurchases] = useState<PurchaseHistory[]>([]);
+  const [deliveryOrders, setDeliveryOrders] = useState<DeliveryOrder[]>([]);
   const [loading, setLoading] = useState(true);
+
   const [searchQuery, setSearchQuery] = useState('');
+  const [roleFilter, setRoleFilter] = useState<'all' | UserRole>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'aktif' | 'cuti'>('all');
+  const [orderStatusFilter, setOrderStatusFilter] = useState<'all' | DeliveryOrder['status']>('all');
+  const [roomFilter, setRoomFilter] = useState<string>('all');
+
+  // Sort state per table
+  const [userSort, setUserSort] = useState<{ key: 'displayName' | 'role' | 'turnOrder' | 'bypassQuota' | 'bypassDebt'; dir: SortDir }>({ key: 'displayName', dir: 'asc' });
+  const [roomSort, setRoomSort] = useState<{ key: 'name' | 'members' | 'cycleCount' | 'waterStatus'; dir: SortDir }>({ key: 'name', dir: 'asc' });
+  const [deliverySort, setDeliverySort] = useState<{ key: 'timestamp' | 'roomName' | 'cost' | 'status'; dir: SortDir }>({ key: 'timestamp', dir: 'desc' });
+  const [purchaseSort, setPurchaseSort] = useState<{ key: 'timestamp' | 'roomName' | 'buyerName' | 'cost'; dir: SortDir }>({ key: 'timestamp', dir: 'desc' });
 
   const [usersPage, setUsersPage] = useState(1);
   const [roomsPage, setRoomsPage] = useState(1);
-  const [historyPage, setHistoryPage] = useState(1);
+  const [ordersPage, setOrdersPage] = useState(1);
+  const [purchasesPage, setPurchasesPage] = useState(1);
 
-  const [modalMode, setModalMode] = useState<'edit' | 'delete' | 'create-room' | 'room-detail' | 'user-detail' | 'create-user' | 'edit-room' | 'delete-room' | null>(null);
+  const [modalMode, setModalMode] = useState<
+    'edit' | 'delete' | 'create-room' | 'room-detail' | 'user-detail' | 'create-user' | 'edit-room' | 'delete-room' | null
+  >(null);
+  const [roomModalTab, setRoomModalTab] = useState<'members' | 'history'>('members');
   const [selectedUser, setSelectedUser] = useState<UserProfile | null>(null);
   const [selectedRoom, setSelectedRoom] = useState<Room | null>(null);
 
   const [previewPhotos, setPreviewPhotos] = useState<string[] | null>(null);
   const [activePreviewIdx, setActivePreviewIdx] = useState(0);
 
+  const openProofPreview = (photos?: string[]) => {
+    if (!photos || photos.length === 0) return;
+    setActivePreviewIdx(0);
+    setPreviewPhotos(photos);
+  };
+
   const touchStart = useRef<number | null>(null);
   const touchEnd = useRef<number | null>(null);
 
   const [userFormData, setUserFormData] = useState({
-    displayName: '', email: '', password: '', phoneNumber: '', bypassQuota: 3, maxBypassQuota: 3, skipCredits: 0, bypassDebt: 0, turnOrder: 0, role: 'student' as UserRole, roomId: '' as string | null, status: 'aktif' as 'aktif' | 'cuti'
+    displayName: '',
+    email: '',
+    password: '',
+    phoneNumber: '',
+    bypassQuota: 3,
+    maxBypassQuota: 3,
+    skipCredits: 0,
+    bypassDebt: 0,
+    turnOrder: 0,
+    role: 'student' as UserRole,
+    roomId: '' as string | null,
+    status: 'aktif' as 'aktif' | 'cuti'
   });
   const [roomFormData, setRoomFormData] = useState({ name: '' });
   const [actionLoading, setActionLoading] = useState(false);
   const [uploadingLogo, setUploadingLogo] = useState(false);
 
-  const inputClass = "w-full px-5 py-3 bg-slate-50 border border-slate-100 rounded-xl focus:ring-4 focus:ring-blue-600/5 focus:border-blue-600 outline-none transition-all font-bold text-slate-900 placeholder:text-slate-400 text-sm";
-  const labelClass = "text-[9px] font-black text-slate-400 uppercase tracking-widest ml-1 mb-1.5 block";
+  const labelClass = 'text-xs font-medium text-slate-700 mb-1.5 block';
 
   useEffect(() => {
     const unsubUsers = onSnapshot(collection(db, 'users'), (snapshot) => {
@@ -67,20 +163,150 @@ const AdminDashboard: React.FC = () => {
     const unsubPurchases = onSnapshot(query(collection(db, 'purchases'), orderBy('timestamp', 'desc')), (snapshot) => {
       setPurchases(snapshot.docs.map(d => {
         const data = d.data();
-        let photoUrls = data.photoUrls || (data.photoUrl ? [data.photoUrl] : []);
-        return { ...data, id: d.id, photoUrls } as PurchaseHistory;
+        const photoUrls = Array.isArray(data.photoUrls) ? data.photoUrls : (data.photoUrl ? [data.photoUrl] : []);
+        const deliveryProofUrls = Array.isArray(data.deliveryProofUrls) ? data.deliveryProofUrls : [];
+        return { ...data, id: d.id, photoUrls, deliveryProofUrls } as PurchaseHistory;
       }));
     });
-    return () => { unsubUsers(); unsubRooms(); unsubPurchases(); };
+    const unsubDeliveries = onSnapshot(query(collection(db, 'delivery_orders'), orderBy('timestamp', 'desc')), (snapshot) => {
+      setDeliveryOrders(snapshot.docs.map(d => {
+        const data = d.data();
+        const photoUrls = Array.isArray(data.photoUrls) ? data.photoUrls : [];
+        const deliveryProofUrls = Array.isArray(data.deliveryProofUrls) ? data.deliveryProofUrls : [];
+        return { ...data, id: d.id, photoUrls, deliveryProofUrls } as DeliveryOrder;
+      }));
+    });
+    return () => {
+      unsubUsers();
+      unsubRooms();
+      unsubPurchases();
+      unsubDeliveries();
+    };
   }, []);
+
+  useEffect(() => {
+    if (selectedRoom) {
+      const updated = rooms.find(r => r.id === selectedRoom.id);
+      if (updated) setSelectedRoom(updated);
+    }
+  }, [rooms]);
+
+  useEffect(() => {
+    if (selectedUser && modalMode === 'user-detail') {
+      const updated = users.find(u => u.uid === selectedUser.uid);
+      if (updated) setSelectedUser(updated);
+    }
+  }, [users, modalMode]);
 
   useEffect(() => {
     setUsersPage(1);
     setRoomsPage(1);
-  }, [searchQuery, activeTab]);
+    setOrdersPage(1);
+    setPurchasesPage(1);
+  }, [searchQuery, section, roleFilter, statusFilter, orderStatusFilter, roomFilter]);
 
-  const compressLogo = (file: File): Promise<string> => {
-    return new Promise((resolve) => {
+  const toMillis = (ts: any): number => {
+    if (!ts) return 0;
+    if (typeof ts.toMillis === 'function') return ts.toMillis();
+    if (ts.seconds) return ts.seconds * 1000;
+    return 0;
+  };
+
+  const formatDate = (ts: any) => {
+    if (!ts) return 'Baru saja';
+    const date = ts.toDate ? ts.toDate() : new Date(ts.seconds * 1000);
+    return date.toLocaleString('id-ID', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  };
+
+  const getActiveMember = (room: Room) => {
+    const roomMembers = sortRoomMembers(users.filter(u => u.roomId === room.id));
+    if (roomMembers.length === 0) return null;
+    const safeIdx = (((room.currentTurnIndex || 0) % roomMembers.length) + roomMembers.length) % roomMembers.length;
+    return roomMembers[safeIdx];
+  };
+
+  // Analytics
+  const analytics = useMemo(() => {
+    const students = users.filter(u => u.role === 'student');
+    const activeStudents = students.filter(u => u.status !== 'cuti').length;
+    const cutiStudents = students.filter(u => u.status === 'cuti').length;
+    const couriers = users.filter(u => u.role === 'tukang_galon');
+    const onlineCouriers = couriers.filter(u => u.isOnline).length;
+    const emptyRooms = rooms.filter(r => r.waterStatus === 'empty').length;
+    const activeDeliveries = deliveryOrders.filter(o => ['pending', 'processing', 'delivered'].includes(o.status)).length;
+    const totalDebt = users.reduce((acc, u) => acc + (u.bypassDebt || 0), 0);
+
+    const now = new Date();
+    const monthPurchases = purchases.filter(p => {
+      if (!p.timestamp) return false;
+      const d = p.timestamp.toDate ? p.timestamp.toDate() : new Date(p.timestamp.seconds * 1000);
+      return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
+    });
+    const monthSpend = monthPurchases.reduce((acc, p) => acc + (p.cost || 0), 0);
+    const totalSpend = purchases.reduce((acc, p) => acc + (p.cost || 0), 0);
+
+    const monthlySeries: { key: string; label: string; spend: number; count: number }[] = [];
+    for (let i = 5; i >= 0; i--) {
+      const dt = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      monthlySeries.push({
+        key: `${dt.getFullYear()}-${dt.getMonth()}`,
+        label: dt.toLocaleString('id-ID', { month: 'short' }),
+        spend: 0,
+        count: 0
+      });
+    }
+    purchases.forEach(p => {
+      if (!p.timestamp) return;
+      const d = p.timestamp.toDate ? p.timestamp.toDate() : new Date(p.timestamp.seconds * 1000);
+      const bucket = monthlySeries.find(b => b.key === `${d.getFullYear()}-${d.getMonth()}`);
+      if (bucket) {
+        bucket.spend += p.cost || 0;
+        bucket.count += 1;
+      }
+    });
+    const maxMonthSpend = Math.max(1, ...monthlySeries.map(m => m.spend));
+
+    const buyerMap: Record<string, { name: string; count: number; spend: number }> = {};
+    purchases.forEach(p => {
+      const k = p.buyerUid || p.buyerName;
+      if (!buyerMap[k]) buyerMap[k] = { name: p.buyerName || 'Anonim', count: 0, spend: 0 };
+      buyerMap[k].count += 1;
+      buyerMap[k].spend += p.cost || 0;
+    });
+    const topBuyers = Object.values(buyerMap).sort((a, b) => b.count - a.count).slice(0, 5);
+
+    return {
+      totalUsers: users.length,
+      activeStudents,
+      cutiStudents,
+      couriersCount: couriers.length,
+      onlineCouriers,
+      totalRooms: rooms.length,
+      emptyRooms,
+      totalGallons: purchases.length,
+      monthGallons: monthPurchases.length,
+      monthSpend,
+      totalSpend,
+      activeDeliveries,
+      totalDebt,
+      monthlySeries,
+      maxMonthSpend,
+      topBuyers
+    };
+  }, [users, rooms, purchases, deliveryOrders]);
+
+  // Actions
+  const handleLogout = async () => {
+    try {
+      await signOut(auth);
+      navigate('/login');
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const compressLogo = (file: File): Promise<string> =>
+    new Promise((resolve) => {
       const reader = new FileReader();
       reader.onload = (event) => {
         const img = new Image();
@@ -106,7 +332,6 @@ const AdminDashboard: React.FC = () => {
       };
       reader.readAsDataURL(file);
     });
-  };
 
   const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -115,8 +340,12 @@ const AdminDashboard: React.FC = () => {
     try {
       const base64 = await compressLogo(file);
       await setDoc(doc(db, 'settings', 'global'), { logoUrl: base64 }, { merge: true });
-      showToast('Logo aplikasi berhasil diperbarui!');
-    } catch (err: any) { showToast(err.message, 'error'); } finally { setUploadingLogo(false); }
+      showToast('Logo aplikasi berhasil diperbarui');
+    } catch (err: any) {
+      showToast(err.message, 'error');
+    } finally {
+      setUploadingLogo(false);
+    }
   };
 
   const handleResetLogo = async () => {
@@ -125,15 +354,6 @@ const AdminDashboard: React.FC = () => {
     try {
       await updateDoc(doc(db, 'settings', 'global'), { logoUrl: null });
       showToast('Logo dikembalikan ke default');
-    } catch (err: any) { showToast(err.message, 'error'); } finally { setActionLoading(false); }
-  };
-
-  const toggleWANotifications = async () => {
-    setActionLoading(true);
-    try {
-      const newValue = !(settings?.isWANotificationsEnabled);
-      await setDoc(doc(db, 'settings', 'global'), { isWANotificationsEnabled: newValue }, { merge: true });
-      showToast(`Notifikasi WhatsApp ${newValue ? 'DIAKTIFKAN' : 'DINONAKTIFKAN'}`);
     } catch (err: any) {
       showToast(err.message, 'error');
     } finally {
@@ -141,55 +361,178 @@ const AdminDashboard: React.FC = () => {
     }
   };
 
-  const onTouchStart = (e: React.TouchEvent) => { touchStart.current = e.targetTouches[0].clientX; };
-  const onTouchMove = (e: React.TouchEvent) => { touchEnd.current = e.targetTouches[0].clientX; };
-  const onTouchEnd = () => {
-    if (!touchStart.current || !touchEnd.current || !previewPhotos) return;
-    const distance = touchStart.current - touchEnd.current;
-    if (distance > 50) setActivePreviewIdx(prev => (prev + 1) % previewPhotos.length);
-    if (distance < -50) setActivePreviewIdx(prev => (prev - 1 + previewPhotos.length) % previewPhotos.length);
-  };
-
-  const handleCreateUser = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const toggleWANotifications = async (newValue: boolean) => {
     setActionLoading(true);
-    const tempApp = initializeApp(firebaseConfig, "temp");
     try {
-      const tempAuth = getAuth(tempApp);
-      const { user: newUser } = await createUserWithEmailAndPassword(tempAuth, userFormData.email.trim(), userFormData.password);
-      const profileData: UserProfile = {
-        uid: newUser.uid,
-        email: userFormData.email.trim(),
-        displayName: userFormData.displayName,
-        role: userFormData.role,
-        phoneNumber: userFormData.phoneNumber,
-        bypassQuota: Number(userFormData.bypassQuota),
-        maxBypassQuota: Number(userFormData.maxBypassQuota),
-        skipCredits: Number(userFormData.skipCredits),
-        bypassDebt: Number(userFormData.bypassDebt),
-        turnOrder: Number(userFormData.turnOrder),
-        roomId: userFormData.roomId === "" ? null : userFormData.roomId,
-        lastQuotaReset: `${new Date().getFullYear()}-${new Date().getMonth() + 1}`,
-        status: userFormData.status
-      };
-      await setDoc(doc(db, 'users', newUser.uid), profileData);
-      if (profileData.roomId) await updateDoc(doc(db, 'rooms', profileData.roomId), { memberUids: arrayUnion(newUser.uid) });
-      showToast(`Akun ${profileData.displayName} Berhasil Dibuat`);
-      setModalMode(null);
-      setUserFormData({ displayName: '', email: '', password: '', phoneNumber: '', bypassQuota: 3, maxBypassQuota: 3, skipCredits: 0, bypassDebt: 0, turnOrder: 0, role: 'student', roomId: '', status: 'aktif' });
-    } catch (err: any) { showToast(err.message, 'error'); } finally { await deleteApp(tempApp); setActionLoading(false); }
+      await setDoc(doc(db, 'settings', 'global'), { isWANotificationsEnabled: newValue }, { merge: true });
+      showToast(`Notifikasi WhatsApp ${newValue ? 'diaktifkan' : 'dinonaktifkan'}`);
+    } catch (err: any) {
+      showToast(err.message, 'error');
+    } finally {
+      setActionLoading(false);
+    }
   };
 
-  // Helper: pindahkan giliran ke user berikutnya jika user yang sedang giliran diubah ke cuti
+  const handleBulkResetBypassQuota = async () => {
+    if (!confirm('Reset kuota bypass semua siswa ke batas maksimum?')) return;
+    setActionLoading(true);
+    try {
+      const batch = writeBatch(db);
+      const students = users.filter(u => u.role === 'student');
+      const monthKey = `${new Date().getFullYear()}-${new Date().getMonth() + 1}`;
+      students.forEach(s => {
+        batch.update(doc(db, 'users', s.uid), {
+          bypassQuota: s.maxBypassQuota || 3,
+          lastQuotaReset: monthKey
+        });
+      });
+      await batch.commit();
+      showToast(`Kuota bypass ${students.length} siswa berhasil direset`);
+    } catch (err: any) {
+      showToast(err.message, 'error');
+      throw err;
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleBulkResetWaterStatus = async () => {
+    if (!confirm('Ubah status air semua kamar menjadi Tersedia?')) return;
+    setActionLoading(true);
+    try {
+      const batch = writeBatch(db);
+      rooms.forEach(r => {
+        batch.update(doc(db, 'rooms', r.id), {
+          waterStatus: 'available',
+          waterReportedBy: null,
+          waterReportedAt: null
+        });
+      });
+      await batch.commit();
+      showToast(`Status air ${rooms.length} kamar diset ke Tersedia`);
+    } catch (err: any) {
+      showToast(err.message, 'error');
+      throw err;
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const forceAdvanceTurn = async (room: Room) => {
+    const roomMembers = sortRoomMembers(users.filter(u => u.roomId === room.id));
+    if (roomMembers.length === 0) return;
+    setActionLoading(true);
+    try {
+      const currentIdx = (((room.currentTurnIndex || 0) % roomMembers.length) + roomMembers.length) % roomMembers.length;
+      let nextIdx = (currentIdx + 1) % roomMembers.length;
+      let loops = 0;
+      while (roomMembers[nextIdx].status === 'cuti' && loops < roomMembers.length) {
+        nextIdx = (nextIdx + 1) % roomMembers.length;
+        loops++;
+      }
+      await updateDoc(doc(db, 'rooms', room.id), {
+        currentTurnIndex: nextIdx,
+        lastBypasserUid: null
+      });
+      showToast(`Giliran ${room.name} maju ke ${roomMembers[nextIdx].displayName}`);
+    } catch (err: any) {
+      showToast(err.message, 'error');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleMarkWaterAvailable = async (room: Room) => {
+    try {
+      await updateDoc(doc(db, 'rooms', room.id), {
+        waterStatus: 'available',
+        waterReportedBy: null,
+        waterReportedAt: null
+      });
+      showToast(`Air ${room.name} ditandai tersedia`);
+    } catch (err: any) {
+      showToast(err.message, 'error');
+    }
+  };
+
+  const handleAdminForceCompleteOrder = async (order: DeliveryOrder) => {
+    if (!confirm(`Tandai pesanan kamar ${order.roomName} sebagai selesai?`)) return;
+    try {
+      await updateDoc(doc(db, 'delivery_orders', order.id), {
+        status: 'completed',
+        completedAt: serverTimestamp()
+      });
+      if (order.roomId) {
+        await updateDoc(doc(db, 'rooms', order.roomId), {
+          waterStatus: 'available',
+          waterReportedBy: null,
+          waterReportedAt: null
+        });
+      }
+      showToast(`Pesanan ${order.roomName} diselesaikan`);
+    } catch (err: any) {
+      showToast(err.message, 'error');
+    }
+  };
+
+  const handleAdminCancelOrder = async (order: DeliveryOrder) => {
+    if (!confirm(`Batalkan pesanan kurir untuk ${order.roomName}?`)) return;
+    try {
+      await updateDoc(doc(db, 'delivery_orders', order.id), {
+        status: 'cancelled',
+        cancelReason: 'Dibatalkan oleh Admin'
+      });
+      showToast(`Pesanan ${order.roomName} dibatalkan`);
+    } catch (err: any) {
+      showToast(err.message, 'error');
+    }
+  };
+
+  const handleDeletePurchase = async (purchase: PurchaseHistory) => {
+    if (!confirm(`Hapus catatan pembelian ${purchase.buyerName} (Rp ${(purchase.cost || 0).toLocaleString()})?`)) return;
+    try {
+      await deleteDoc(doc(db, 'purchases', purchase.id));
+      showToast('Catatan pembelian dihapus');
+    } catch (err: any) {
+      showToast(err.message, 'error');
+    }
+  };
+
+  const handleExportCSV = () => {
+    const rows = [
+      ['Tanggal', 'Kamar', 'Pembeli', 'Biaya (Rp)', 'Jenis Galon', 'Sumber Dana', 'Pelunasan Utang', 'Catatan']
+    ];
+    filteredPurchases.forEach(p => {
+      rows.push([
+        formatDate(p.timestamp),
+        p.roomName || '',
+        p.buyerName || '',
+        String(p.cost || 0),
+        p.gallonType || 'isi_ulang',
+        p.paymentMethod || 'pribadi',
+        p.isDebtPayment ? 'Ya' : 'Tidak',
+        (p.description || '').replace(/[\r\n,]+/g, ' ')
+      ]);
+    });
+    const csv = rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `galon-asrama-transaksi-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('File CSV berhasil diunduh');
+  };
+
   const advanceTurnIfNeeded = async (targetUid: string, targetRoomId: string | null) => {
     if (!targetRoomId) return;
     const room = rooms.find(r => r.id === targetRoomId);
     if (!room) return;
-    const roomMembers = users.filter(u => u.roomId === targetRoomId).sort((a, b) => (a.turnOrder || 0) - (b.turnOrder || 0));
+    const roomMembers = sortRoomMembers(users.filter(u => u.roomId === targetRoomId));
     if (roomMembers.length === 0) return;
-    const currentIdx = room.currentTurnIndex;
-    const currentTurnUser = roomMembers[currentIdx];
-    if (currentTurnUser?.uid !== targetUid) return;
+    const currentIdx = (((room.currentTurnIndex || 0) % roomMembers.length) + roomMembers.length) % roomMembers.length;
+    if (roomMembers[currentIdx]?.uid !== targetUid) return;
 
     let nextIndex = (currentIdx + 1) % roomMembers.length;
     let loopCount = 0;
@@ -208,13 +551,71 @@ const AdminDashboard: React.FC = () => {
     }
   };
 
+  const handleQuickToggleStatus = async (u: UserProfile) => {
+    const newStatus = u.status === 'cuti' ? 'aktif' : 'cuti';
+    try {
+      await updateDoc(doc(db, 'users', u.uid), { status: newStatus });
+      if (newStatus === 'cuti') await advanceTurnIfNeeded(u.uid, u.roomId);
+      showToast(`${u.displayName} sekarang ${newStatus}`);
+    } catch (err: any) {
+      showToast(err.message, 'error');
+    }
+  };
+
+  const handleQuickSettleDebt = async (u: UserProfile) => {
+    if ((u.bypassDebt || 0) <= 0) return;
+    if (!confirm(`Kurangi 1 utang galon milik ${u.displayName}?`)) return;
+    try {
+      await updateDoc(doc(db, 'users', u.uid), { bypassDebt: increment(-1) });
+      showToast(`Utang ${u.displayName} dikurangi 1`);
+    } catch (err: any) {
+      showToast(err.message, 'error');
+    }
+  };
+
+  const handleCreateUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setActionLoading(true);
+    const tempApp = initializeApp(firebaseConfig, `temp-${Date.now()}`);
+    try {
+      const tempAuth = getAuth(tempApp);
+      const { user: newUser } = await createUserWithEmailAndPassword(tempAuth, userFormData.email.trim(), userFormData.password);
+      const profileData: UserProfile = {
+        uid: newUser.uid,
+        email: userFormData.email.trim(),
+        displayName: userFormData.displayName,
+        role: userFormData.role,
+        phoneNumber: userFormData.phoneNumber,
+        bypassQuota: Number(userFormData.bypassQuota),
+        maxBypassQuota: Number(userFormData.maxBypassQuota),
+        skipCredits: Number(userFormData.skipCredits),
+        bypassDebt: Number(userFormData.bypassDebt),
+        turnOrder: Number(userFormData.turnOrder),
+        roomId: userFormData.roomId === '' ? null : userFormData.roomId,
+        lastQuotaReset: `${new Date().getFullYear()}-${new Date().getMonth() + 1}`,
+        status: userFormData.status
+      };
+      await setDoc(doc(db, 'users', newUser.uid), profileData);
+      if (profileData.roomId) {
+        await updateDoc(doc(db, 'rooms', profileData.roomId), { memberUids: arrayUnion(newUser.uid) });
+      }
+      showToast(`Akun ${profileData.displayName} dibuat`);
+      setModalMode(null);
+    } catch (err: any) {
+      showToast(err.message, 'error');
+    } finally {
+      await deleteApp(tempApp);
+      setActionLoading(false);
+    }
+  };
+
   const handleUpdateUser = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedUser) return;
     setActionLoading(true);
     try {
       const oldRoomId = selectedUser.roomId;
-      const newRoomId = userFormData.roomId === "" ? null : userFormData.roomId;
+      const newRoomId = userFormData.roomId === '' ? null : userFormData.roomId;
       const oldStatus = selectedUser.status || 'aktif';
       const newStatus = userFormData.status;
       const isRoomChanged = oldRoomId !== newRoomId;
@@ -232,50 +633,70 @@ const AdminDashboard: React.FC = () => {
         status: newStatus
       };
 
-      // Reset stats jika pindah kamar (tapi jangan hapus helpedBy/borrowedFrom agar history kamar lama tetap ada)
-      if (isRoomChanged && newRoomId) {
+      if (isRoomChanged) {
         updateData.skipCredits = 0;
         updateData.bypassDebt = 0;
-        updateData.bypassQuota = Number(userFormData.maxBypassQuota);
+        updateData.bypassQuota = Number(userFormData.maxBypassQuota) || 3;
+      }
+
+      if (oldRoomId && oldRoomId !== newRoomId) {
+        await updateDoc(doc(db, 'rooms', oldRoomId), { memberUids: arrayRemove(selectedUser.uid) });
+      }
+      if (newRoomId && newRoomId !== oldRoomId) {
+        await updateDoc(doc(db, 'rooms', newRoomId), { memberUids: arrayUnion(selectedUser.uid) });
       }
 
       await updateDoc(doc(db, 'users', selectedUser.uid), updateData);
 
-      if (isRoomChanged) {
-        if (oldRoomId) await updateDoc(doc(db, 'rooms', oldRoomId), { memberUids: arrayRemove(selectedUser.uid) });
-        if (newRoomId) await updateDoc(doc(db, 'rooms', newRoomId), { memberUids: arrayUnion(selectedUser.uid) });
+      if (oldStatus !== 'cuti' && newStatus === 'cuti' && !isRoomChanged) {
+        await advanceTurnIfNeeded(selectedUser.uid, newRoomId);
       }
 
-      // Jika status berubah ke cuti, pindahkan giliran
-      if (oldStatus !== 'cuti' && newStatus === 'cuti') {
-        await advanceTurnIfNeeded(selectedUser.uid, newRoomId || oldRoomId);
-      }
-
+      showToast(isRoomChanged ? 'Profil diperbarui & statistik direset karena pindah kamar' : 'Profil pengguna diperbarui');
       setModalMode(null);
-      showToast(isRoomChanged && newRoomId ? 'Profil diperbarui - Stats di-reset untuk kamar baru' : 'Profil diperbarui');
-    } catch (err: any) { showToast(err.message, 'error'); } finally { setActionLoading(false); }
+    } catch (err: any) {
+      showToast(err.message, 'error');
+    } finally {
+      setActionLoading(false);
+    }
   };
 
   const handleDeleteUser = async () => {
     if (!selectedUser) return;
     setActionLoading(true);
     try {
-      if (selectedUser.roomId) await updateDoc(doc(db, 'rooms', selectedUser.roomId), { memberUids: arrayRemove(selectedUser.uid) });
+      if (selectedUser.roomId) {
+        await updateDoc(doc(db, 'rooms', selectedUser.roomId), { memberUids: arrayRemove(selectedUser.uid) });
+      }
       await deleteDoc(doc(db, 'users', selectedUser.uid));
+      showToast(`Akun ${selectedUser.displayName} dihapus`);
       setModalMode(null);
-      showToast('Pengguna dihapus');
-    } catch (err: any) { showToast(err.message, 'error'); } finally { setActionLoading(false); }
+    } catch (err: any) {
+      showToast(err.message, 'error');
+    } finally {
+      setActionLoading(false);
+    }
   };
 
   const handleCreateRoom = async (e: React.FormEvent) => {
     e.preventDefault();
     setActionLoading(true);
     try {
-      await addDoc(collection(db, 'rooms'), { name: roomFormData.name, currentTurnIndex: 0, memberUids: [], cycleCount: 0 });
+      await addDoc(collection(db, 'rooms'), {
+        name: roomFormData.name,
+        currentTurnIndex: 0,
+        memberUids: [],
+        cycleCount: 0,
+        waterStatus: 'available'
+      });
       setModalMode(null);
       setRoomFormData({ name: '' });
       showToast('Kamar berhasil dibuat');
-    } catch (err: any) { showToast(err.message, 'error'); } finally { setActionLoading(false); }
+    } catch (err: any) {
+      showToast(err.message, 'error');
+    } finally {
+      setActionLoading(false);
+    }
   };
 
   const handleUpdateRoom = async (e: React.FormEvent) => {
@@ -284,9 +705,12 @@ const AdminDashboard: React.FC = () => {
     setActionLoading(true);
     try {
       await updateDoc(doc(db, 'rooms', selectedRoom.id), { name: roomFormData.name });
-      setModalMode(null);
-      showToast('Data kamar diperbarui');
-    } catch (err: any) { showToast(err.message, 'error'); } finally { setActionLoading(false); }
+      showToast('Nama kamar diperbarui');
+    } catch (err: any) {
+      showToast(err.message, 'error');
+    } finally {
+      setActionLoading(false);
+    }
   };
 
   const handleDeleteRoom = async () => {
@@ -294,818 +718,1781 @@ const AdminDashboard: React.FC = () => {
     setActionLoading(true);
     try {
       const batch = writeBatch(db);
-      selectedRoom.memberUids.forEach(uid => { batch.update(doc(db, 'users', uid), { roomId: null }); });
+      (selectedRoom.memberUids || []).forEach(uid => {
+        batch.update(doc(db, 'users', uid), { roomId: null });
+      });
       batch.delete(doc(db, 'rooms', selectedRoom.id));
       await batch.commit();
       setModalMode(null);
       showToast('Kamar berhasil dihapus');
-    } catch (err: any) { showToast(err.message, 'error'); } finally { setActionLoading(false); }
+    } catch (err: any) {
+      showToast(err.message, 'error');
+    } finally {
+      setActionLoading(false);
+    }
   };
 
-  const toggleRoomMember = async (userUid: string, currentRoomId: string | null, action: 'add' | 'remove') => {
+  const toggleRoomMember = async (userUid: string, action: 'add' | 'remove') => {
     if (!selectedRoom) return;
     setActionLoading(true);
     try {
       if (action === 'add') {
         const targetUser = users.find(u => u.uid === userUid);
+        const existingMembers = users.filter(u => u.roomId === selectedRoom.id);
+        const nextTurnOrder = existingMembers.reduce((max, u) => Math.max(max, u.turnOrder || 0), 0) + 1;
         await updateDoc(doc(db, 'rooms', selectedRoom.id), { memberUids: arrayUnion(userUid) });
-        // Reset stats saat masuk kamar baru (tapi pertahankan helpedBy/borrowedFrom untuk history kamar lama)
         await updateDoc(doc(db, 'users', userUid), {
           roomId: selectedRoom.id,
           skipCredits: 0,
           bypassDebt: 0,
-          bypassQuota: targetUser?.maxBypassQuota || 3
+          bypassQuota: targetUser?.maxBypassQuota || 3,
+          turnOrder: nextTurnOrder
         });
-        showToast('Penghuni ditambahkan - Stats di-reset');
+        showToast('Penghuni ditambahkan');
       } else {
         await updateDoc(doc(db, 'rooms', selectedRoom.id), { memberUids: arrayRemove(userUid), currentTurnIndex: 0 });
         await updateDoc(doc(db, 'users', userUid), { roomId: null });
         showToast('Penghuni dikeluarkan');
       }
-    } catch (err: any) { showToast(err.message, 'error'); } finally { setActionLoading(false); }
+    } catch (err: any) {
+      showToast(err.message, 'error');
+    } finally {
+      setActionLoading(false);
+    }
   };
 
-  const openUserAction = (user: UserProfile, mode: 'edit' | 'delete' | 'user-detail') => {
-    setSelectedUser(user);
+  const handleReorderMember = async (roomMembers: UserProfile[], idx: number, direction: 'up' | 'down') => {
+    if (!selectedRoom) return;
+    const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
+    if (swapIdx < 0 || swapIdx >= roomMembers.length) return;
+    setActionLoading(true);
+    try {
+      const reordered = [...roomMembers];
+      const temp = reordered[idx];
+      reordered[idx] = reordered[swapIdx];
+      reordered[swapIdx] = temp;
+
+      const batch = writeBatch(db);
+      reordered.forEach((m, i) => {
+        batch.update(doc(db, 'users', m.uid), { turnOrder: i + 1 });
+      });
+      const currentActiveUid =
+        roomMembers[(((selectedRoom.currentTurnIndex || 0) % roomMembers.length) + roomMembers.length) % roomMembers.length]?.uid;
+      const newActiveIdx = reordered.findIndex(m => m.uid === currentActiveUid);
+      if (newActiveIdx !== -1) {
+        batch.update(doc(db, 'rooms', selectedRoom.id), { currentTurnIndex: newActiveIdx });
+      }
+      await batch.commit();
+      showToast('Urutan giliran diperbarui');
+    } catch (err: any) {
+      showToast(err.message, 'error');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleSetTurnIndex = async (idx: number, memberName: string) => {
+    if (!selectedRoom) return;
+    setActionLoading(true);
+    try {
+      await updateDoc(doc(db, 'rooms', selectedRoom.id), {
+        currentTurnIndex: idx,
+        lastBypasserUid: null
+      });
+      showToast(`Giliran ${selectedRoom.name} diset ke ${memberName}`);
+    } catch (err: any) {
+      showToast(err.message, 'error');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const openUserAction = (target: UserProfile, mode: 'edit' | 'delete' | 'user-detail') => {
+    setSelectedUser(target);
     setModalMode(mode);
     if (mode === 'edit') {
       setUserFormData({
-        displayName: user.displayName,
-        email: user.email,
+        displayName: target.displayName,
+        email: target.email,
         password: '',
-        phoneNumber: user.phoneNumber || '',
-        bypassQuota: user.bypassQuota || 0,
-        maxBypassQuota: user.maxBypassQuota || 3,
-        skipCredits: user.skipCredits || 0,
-        bypassDebt: user.bypassDebt || 0,
-        turnOrder: user.turnOrder || 0,
-        role: user.role,
-        roomId: user.roomId || '',
-        status: user.status || 'aktif'
+        phoneNumber: target.phoneNumber || '',
+        bypassQuota: target.bypassQuota || 0,
+        maxBypassQuota: target.maxBypassQuota || 3,
+        skipCredits: target.skipCredits || 0,
+        bypassDebt: target.bypassDebt || 0,
+        turnOrder: target.turnOrder || 0,
+        role: target.role,
+        roomId: target.roomId || '',
+        status: target.status || 'aktif'
       });
     }
   };
 
   const openRoomAction = (room: Room, mode: 'room-detail' | 'edit-room' | 'delete-room') => {
     setSelectedRoom(room);
-    if (mode === 'room-detail') { setRoomModalTab('members'); setHistoryPage(1); }
+    if (mode === 'room-detail') setRoomModalTab('members');
     if (mode === 'edit-room') setRoomFormData({ name: room.name });
     setModalMode(mode);
   };
 
-  const filteredUsers = users.filter(u =>
-    u.displayName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    u.email.toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  // Filtered & sorted collections
+  const filteredUsers = useMemo(() => {
+    const q = searchQuery.toLowerCase();
+    const list = users.filter(u => {
+      const matchSearch = u.displayName.toLowerCase().includes(q) || u.email.toLowerCase().includes(q);
+      const matchRole = roleFilter === 'all' || u.role === roleFilter;
+      const matchStatus = statusFilter === 'all' || (statusFilter === 'cuti' ? u.status === 'cuti' : u.status !== 'cuti');
+      return matchSearch && matchRole && matchStatus;
+    });
+    const mult = userSort.dir === 'asc' ? 1 : -1;
+    return [...list].sort((a, b) => {
+      if (userSort.key === 'displayName') return a.displayName.localeCompare(b.displayName) * mult;
+      if (userSort.key === 'role') return a.role.localeCompare(b.role) * mult;
+      if (userSort.key === 'turnOrder') return ((a.turnOrder || 0) - (b.turnOrder || 0)) * mult;
+      if (userSort.key === 'bypassQuota') return ((a.bypassQuota || 0) - (b.bypassQuota || 0)) * mult;
+      return ((a.bypassDebt || 0) - (b.bypassDebt || 0)) * mult;
+    });
+  }, [users, searchQuery, roleFilter, statusFilter, userSort]);
+
+  const filteredRooms = useMemo(() => {
+    const list = rooms.filter(r => r.name.toLowerCase().includes(searchQuery.toLowerCase()));
+    const mult = roomSort.dir === 'asc' ? 1 : -1;
+    return [...list].sort((a, b) => {
+      if (roomSort.key === 'name') return a.name.localeCompare(b.name) * mult;
+      if (roomSort.key === 'members') return ((a.memberUids?.length || 0) - (b.memberUids?.length || 0)) * mult;
+      if (roomSort.key === 'cycleCount') return ((a.cycleCount || 0) - (b.cycleCount || 0)) * mult;
+      return (a.waterStatus || 'available').localeCompare(b.waterStatus || 'available') * mult;
+    });
+  }, [rooms, searchQuery, roomSort]);
+
+  const filteredDeliveries = useMemo(() => {
+    const q = searchQuery.toLowerCase();
+    const list = deliveryOrders.filter(o => {
+      const matchSearch =
+        (o.roomName || '').toLowerCase().includes(q) ||
+        (o.buyerName || '').toLowerCase().includes(q) ||
+        (o.tukangGalonName || '').toLowerCase().includes(q);
+      const matchStatus = orderStatusFilter === 'all' || o.status === orderStatusFilter;
+      const matchRoom = roomFilter === 'all' || o.roomId === roomFilter;
+      return matchSearch && matchStatus && matchRoom;
+    });
+    const mult = deliverySort.dir === 'asc' ? 1 : -1;
+    return [...list].sort((a, b) => {
+      if (deliverySort.key === 'timestamp') return (toMillis(a.timestamp) - toMillis(b.timestamp)) * mult;
+      if (deliverySort.key === 'roomName') return (a.roomName || '').localeCompare(b.roomName || '') * mult;
+      if (deliverySort.key === 'cost') return ((a.cost || 0) - (b.cost || 0)) * mult;
+      return (a.status || '').localeCompare(b.status || '') * mult;
+    });
+  }, [deliveryOrders, searchQuery, orderStatusFilter, roomFilter, deliverySort]);
+
+  const filteredPurchases = useMemo(() => {
+    const q = searchQuery.toLowerCase();
+    const list = purchases.filter(p => {
+      const matchSearch =
+        (p.roomName || '').toLowerCase().includes(q) ||
+        (p.buyerName || '').toLowerCase().includes(q) ||
+        (p.description || '').toLowerCase().includes(q);
+      const matchRoom = roomFilter === 'all' || p.roomId === roomFilter;
+      return matchSearch && matchRoom;
+    });
+    const mult = purchaseSort.dir === 'asc' ? 1 : -1;
+    return [...list].sort((a, b) => {
+      if (purchaseSort.key === 'timestamp') return (toMillis(a.timestamp) - toMillis(b.timestamp)) * mult;
+      if (purchaseSort.key === 'roomName') return (a.roomName || '').localeCompare(b.roomName || '') * mult;
+      if (purchaseSort.key === 'buyerName') return (a.buyerName || '').localeCompare(b.buyerName || '') * mult;
+      return ((a.cost || 0) - (b.cost || 0)) * mult;
+    });
+  }, [purchases, searchQuery, roomFilter, purchaseSort]);
+
   const totalUserPages = Math.ceil(filteredUsers.length / ITEMS_PER_PAGE);
   const paginatedUsers = filteredUsers.slice((usersPage - 1) * ITEMS_PER_PAGE, usersPage * ITEMS_PER_PAGE);
 
-  const filteredRooms = rooms.filter(r => r.name.toLowerCase().includes(searchQuery.toLowerCase()));
   const totalRoomPages = Math.ceil(filteredRooms.length / ITEMS_PER_PAGE);
   const paginatedRooms = filteredRooms.slice((roomsPage - 1) * ITEMS_PER_PAGE, roomsPage * ITEMS_PER_PAGE);
 
-  const formatDate = (ts: any) => {
-    if (!ts) return 'Baru saja';
-    const date = ts.toDate ? ts.toDate() : new Date(ts.seconds * 1000);
-    return date.toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  const totalOrderPages = Math.ceil(filteredDeliveries.length / ITEMS_PER_PAGE);
+  const paginatedDeliveries = filteredDeliveries.slice((ordersPage - 1) * ITEMS_PER_PAGE, ordersPage * ITEMS_PER_PAGE);
+
+  const totalPurchasePages = Math.ceil(filteredPurchases.length / ITEMS_PER_PAGE);
+  const paginatedPurchases = filteredPurchases.slice((purchasesPage - 1) * ITEMS_PER_PAGE, purchasesPage * ITEMS_PER_PAGE);
+
+  const toggleSort = <T extends string>(
+    current: { key: T; dir: SortDir },
+    key: T,
+    setter: React.Dispatch<React.SetStateAction<{ key: T; dir: SortDir }>>
+  ) => {
+    setter(current.key === key ? { key, dir: current.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: 'asc' });
   };
 
-  const PaginationControls = ({ currentPage, totalPages, onPageChange }: { currentPage: number, totalPages: number, onPageChange: (p: number) => void }) => {
-    if (totalPages <= 1) return null;
+  const SortButton = ({ label, active, dir, onClick, align = 'left' }: { label: string; active: boolean; dir: SortDir; onClick: () => void; align?: 'left' | 'right' }) => (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`inline-flex items-center gap-1 hover:text-slate-900 transition-colors cursor-pointer ${align === 'right' ? 'flex-row-reverse' : ''}`}
+    >
+      <span>{label}</span>
+      {active ? (
+        dir === 'asc' ? <ArrowUp className="w-3 h-3 text-blue-600" /> : <ArrowDown className="w-3 h-3 text-blue-600" />
+      ) : (
+        <ArrowUpDown className="w-3 h-3 opacity-40" />
+      )}
+    </button>
+  );
+
+  const PaginationBar = ({ current, total, totalItems, onChange }: { current: number; total: number; totalItems: number; onChange: (p: number) => void }) => {
+    if (totalItems === 0) return null;
+    const start = (current - 1) * ITEMS_PER_PAGE + 1;
+    const end = Math.min(totalItems, current * ITEMS_PER_PAGE);
     return (
-      <div className="flex items-center justify-between pt-6 border-t border-slate-100 mt-4">
-        <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Halaman {currentPage} dari {totalPages}</p>
-        <div className="flex gap-2">
-          <button onClick={() => onPageChange(Math.max(1, currentPage - 1))} disabled={currentPage === 1} className="p-2.5 bg-white border border-slate-100 rounded-xl text-slate-400 disabled:opacity-30 hover:bg-slate-50 transition-all shadow-sm"><svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M15 19l-7-7 7-7" /></svg></button>
-          <button onClick={() => onPageChange(Math.min(totalPages, currentPage + 1))} disabled={currentPage === totalPages} className="p-2.5 bg-white border border-slate-100 rounded-xl text-slate-400 disabled:opacity-30 hover:bg-slate-50 transition-all shadow-sm"><svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M9 5l7 7-7 7" /></svg></button>
-        </div>
+      <div className="flex items-center justify-between px-4 py-3 border-t border-slate-100 bg-white text-xs text-slate-500">
+        <span className="tabular-nums">
+          Menampilkan <strong className="text-slate-700 font-medium">{start}-{end}</strong> dari <strong className="text-slate-700 font-medium">{totalItems}</strong>
+        </span>
+        {total > 1 && (
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={current === 1}
+              onClick={() => onChange(Math.max(1, current - 1))}
+              className="h-7 w-7 rounded-md border border-slate-200 flex items-center justify-center text-slate-600 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+              aria-label="Sebelumnya"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            <span className="px-2 tabular-nums font-medium text-slate-700">
+              {current} / {total}
+            </span>
+            <button
+              type="button"
+              disabled={current === total}
+              onClick={() => onChange(Math.min(total, current + 1))}
+              className="h-7 w-7 rounded-md border border-slate-200 flex items-center justify-center text-slate-600 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+              aria-label="Berikutnya"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+        )}
       </div>
     );
   };
 
-  const getActiveMember = (room: Room) => {
-    const roomMembers = users.filter(u => u.roomId === room.id).sort((a, b) => a.turnOrder - b.turnOrder);
-    if (roomMembers.length === 0) return null;
-    return roomMembers[room.currentTurnIndex % roomMembers.length];
+  const StatusDot = ({ color, label }: { color: 'emerald' | 'amber' | 'rose' | 'blue' | 'slate'; label: string }) => {
+    const dot = {
+      emerald: 'bg-emerald-500',
+      amber: 'bg-amber-500',
+      rose: 'bg-rose-500',
+      blue: 'bg-blue-600',
+      slate: 'bg-slate-400'
+    }[color];
+    const text = {
+      emerald: 'text-emerald-700',
+      amber: 'text-amber-700',
+      rose: 'text-rose-700',
+      blue: 'text-blue-700',
+      slate: 'text-slate-600'
+    }[color];
+    return (
+      <span className={`inline-flex items-center gap-1.5 text-xs font-medium ${text}`}>
+        <span className={`h-1.5 w-1.5 rounded-full ${dot}`} />
+        {label}
+      </span>
+    );
   };
 
-  if (loading) return (
-    <div className="min-h-[60vh] flex flex-col items-center justify-center space-y-4">
-      <div className="w-12 h-12 border-4 border-slate-900 border-t-transparent rounded-full animate-spin"></div>
-      <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Sinkronisasi Data...</p>
+  const deliveryDot = (status: DeliveryOrder['status']) => {
+    switch (status) {
+      case 'pending': return <StatusDot color="amber" label="Menunggu" />;
+      case 'processing': return <StatusDot color="blue" label="Diantar" />;
+      case 'delivered': return <StatusDot color="blue" label="Sampai" />;
+      case 'completed': return <StatusDot color="emerald" label="Selesai" />;
+      case 'cancelled': return <StatusDot color="rose" label="Batal" />;
+      default: return <StatusDot color="slate" label={status} />;
+    }
+  };
+
+  const sectionMeta: Record<AdminSection, { title: string; subtitle: string }> = {
+    overview: { title: 'Ringkasan', subtitle: 'Pantau status kamar, pengeluaran, dan pesanan aktif' },
+    rooms: { title: 'Kamar', subtitle: 'Kelola daftar kamar, penghuni, dan urutan giliran' },
+    users: { title: 'Pengguna', subtitle: 'Kelola akun penghuni, kurir, kuota bypass, dan utang' },
+    deliveries: { title: 'Pesanan Kurir', subtitle: 'Pantau dan tindak lanjuti pengantaran galon' },
+    purchases: { title: 'Riwayat Pembelian', subtitle: 'Arsip transaksi dan bukti foto pembelian galon' },
+    settings: { title: 'Pengaturan', subtitle: 'Branding aplikasi, notifikasi WhatsApp, dan pemeliharaan' },
+    profile: { title: 'Profil Akun', subtitle: 'Kelola informasi pribadi dan keamanan kata sandi akun admin' }
+  };
+
+  const navGroups: { label: string; items: { id: AdminSection; label: string; icon: React.ReactNode; count?: number }[] }[] = [
+    {
+      label: 'Utama',
+      items: [
+        { id: 'overview', label: 'Ringkasan', icon: <LayoutDashboard className="w-4 h-4" /> },
+        { id: 'rooms', label: 'Kamar', icon: <Building2 className="w-4 h-4" />, count: rooms.length },
+        { id: 'users', label: 'Pengguna', icon: <Users className="w-4 h-4" />, count: users.length }
+      ]
+    },
+    {
+      label: 'Operasional',
+      items: [
+        { id: 'deliveries', label: 'Pesanan kurir', icon: <Truck className="w-4 h-4" />, count: analytics.activeDeliveries || undefined },
+        { id: 'purchases', label: 'Riwayat pembelian', icon: <Receipt className="w-4 h-4" />, count: purchases.length },
+        { id: 'settings', label: 'Pengaturan', icon: <Settings className="w-4 h-4" /> }
+      ]
+    }
+  ];
+
+  const onTouchStart = (e: React.TouchEvent) => { touchStart.current = e.targetTouches[0].clientX; };
+  const onTouchMove = (e: React.TouchEvent) => { touchEnd.current = e.targetTouches[0].clientX; };
+  const onTouchEnd = () => {
+    if (!touchStart.current || !touchEnd.current || !previewPhotos) return;
+    const distance = touchStart.current - touchEnd.current;
+    if (distance > 50) setActivePreviewIdx(prev => (prev + 1) % previewPhotos.length);
+    if (distance < -50) setActivePreviewIdx(prev => (prev - 1 + previewPhotos.length) % previewPhotos.length);
+  };
+
+  const selectNav = (id: AdminSection) => {
+    setSection(id);
+    setSearchQuery('');
+    setSidebarOpen(false);
+  };
+
+  const sidebarContent = (
+    <div className="flex flex-col h-full bg-white border-r border-slate-200 w-60">
+      <div className="h-14 px-4 flex items-center justify-between border-b border-slate-100 shrink-0">
+        <div className="flex items-center gap-2.5">
+          <div className="h-8 w-8 rounded-lg bg-blue-600 text-white flex items-center justify-center overflow-hidden shrink-0">
+            {settings?.logoUrl ? (
+              <img src={settings.logoUrl} className="w-full h-full object-contain bg-white p-0.5" alt="Logo" />
+            ) : (
+              <Droplets className="w-4 h-4" />
+            )}
+          </div>
+          <div className="leading-tight">
+            <p className="text-sm font-semibold text-slate-900">GalonAsrama</p>
+            <p className="text-[11px] text-slate-500">Admin</p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => setSidebarOpen(false)}
+          className="lg:hidden h-8 w-8 rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-100"
+          aria-label="Tutup menu"
+        >
+          <X className="w-4 h-4" />
+        </button>
+      </div>
+
+      <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-6">
+        {navGroups.map(group => (
+          <div key={group.label}>
+            <p className="px-2.5 mb-2 text-[11px] font-medium text-slate-400">{group.label}</p>
+            <div className="space-y-0.5">
+              {group.items.map(item => {
+                const active = section === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => selectNav(item.id)}
+                    className={`w-full h-9 px-2.5 rounded-lg flex items-center justify-between text-sm transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-slate-100 text-slate-900 font-medium'
+                        : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900 font-normal'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5 truncate">
+                      <span className={active ? 'text-blue-600' : 'text-slate-400'}>{item.icon}</span>
+                      <span className="truncate">{item.label}</span>
+                    </span>
+                    {typeof item.count === 'number' && (
+                      <span className="text-[11px] tabular-nums text-slate-400">{item.count}</span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+      </nav>
+
+      <div className="p-3 border-t border-slate-100 space-y-1 shrink-0">
+        <button
+          type="button"
+          onClick={() => selectNav('profile')}
+          className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left transition-colors cursor-pointer ${
+            section === 'profile' ? 'bg-slate-100 text-slate-900' : 'hover:bg-slate-50'
+          }`}
+        >
+          <div className="h-8 w-8 rounded-full bg-slate-100 border border-slate-200 flex items-center justify-center text-xs font-semibold text-slate-700 overflow-hidden shrink-0">
+            {user.photoUrl ? (
+              <img src={user.photoUrl} alt={user.displayName} className="w-full h-full object-cover" />
+            ) : (
+              user.displayName?.charAt(0)?.toUpperCase() || 'A'
+            )}
+          </div>
+          <div className="min-w-0">
+            <p className="text-xs font-medium text-slate-900 truncate">{user.displayName}</p>
+            <p className="text-[11px] text-slate-500 truncate">{user.email}</p>
+          </div>
+        </button>
+        <button
+          type="button"
+          onClick={handleLogout}
+          className="w-full h-9 px-2.5 rounded-lg flex items-center gap-2.5 text-sm text-slate-600 hover:bg-rose-50 hover:text-rose-600 transition-colors cursor-pointer"
+        >
+          <LogOut className="w-4 h-4" />
+          <span>Keluar</span>
+        </button>
+      </div>
     </div>
   );
 
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#F8F9FB]">
+        <div className="flex flex-col items-center gap-3">
+          <div className="h-7 w-7 rounded-full border-2 border-slate-200 border-t-blue-600 animate-spin" />
+          <p className="text-xs font-medium text-slate-500">Memuat data admin...</p>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className="space-y-8 animate-slide-up pb-20 px-4 max-w-7xl mx-auto">
-      {/* Header Admin */}
-      <div className="bg-slate-900 rounded-[2.5rem] p-8 md:p-12 text-white relative overflow-hidden shadow-2xl">
-        <div className="absolute top-0 right-0 w-64 h-64 bg-blue-500/10 rounded-full blur-3xl -translate-y-1/2 translate-x-1/2"></div>
-        <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-8">
-          <div>
-            <p className="text-blue-400 font-black text-[10px] uppercase tracking-[0.3em] mb-2">Administrator Panel</p>
-            <h1 className="text-3xl md:text-5xl font-black tracking-tighter">Control Center</h1>
-          </div>
-          <div className="flex bg-white/10 p-1.5 rounded-[1.5rem] backdrop-blur-xl border border-white/10 overflow-x-auto no-scrollbar">
-            <button onClick={() => { setActiveTab('users'); setSearchQuery(''); }} className={`px-8 py-3 rounded-xl font-black text-[10px] uppercase tracking-widest transition-all shrink-0 ${activeTab === 'users' ? 'bg-white text-slate-900 shadow-xl' : 'text-white/60 hover:text-white'}`}>Pengguna</button>
-            <button onClick={() => { setActiveTab('rooms'); setSearchQuery(''); }} className={`px-8 py-3 rounded-xl font-black text-[10px] uppercase tracking-widest transition-all shrink-0 ${activeTab === 'rooms' ? 'bg-white text-slate-900 shadow-xl' : 'text-white/60 hover:text-white'}`}>Kamar</button>
-            <button onClick={() => { setActiveTab('settings'); setSearchQuery(''); }} className={`px-8 py-3 rounded-xl font-black text-[10px] uppercase tracking-widest transition-all shrink-0 ${activeTab === 'settings' ? 'bg-white text-slate-900 shadow-xl' : 'text-white/60 hover:text-white'}`}>Pengaturan</button>
-          </div>
-        </div>
-      </div>
+    <div className="min-h-screen bg-[#F8F9FB] text-slate-900 flex overflow-x-clip">
+      {/* Desktop sidebar */}
+      <aside className="hidden lg:block fixed inset-y-0 left-0 z-30">
+        {sidebarContent}
+      </aside>
 
-      {activeTab !== 'settings' && (
-      <div className="flex flex-col lg:flex-row gap-4 items-center justify-between bg-white p-6 rounded-[2rem] border border-slate-100 shadow-sm">
-        <div className="flex flex-col sm:flex-row items-center gap-4 w-full md:max-w-2xl">
-          <div className="relative flex-1 w-full">
-            <svg className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" /></svg>
-            <input type="text" placeholder={activeTab === 'users' ? "Cari Nama atau Email..." : "Cari Identitas Kamar..."} value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className="w-full pl-12 pr-6 py-4 bg-slate-50 border border-slate-100 rounded-2xl focus:ring-4 focus:ring-blue-600/5 focus:border-blue-600 outline-none transition-all font-bold text-sm text-slate-900" />
-          </div>
-          <button onClick={() => setModalMode(activeTab === 'users' ? 'create-user' : 'create-room')} className="w-full sm:w-auto px-8 py-4 bg-slate-900 text-white rounded-2xl font-black text-[10px] uppercase tracking-widest shadow-lg hover:bg-black transition-all flex items-center justify-center gap-2">
-            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M12 4v16m8-8H4" /></svg>
-            {activeTab === 'users' ? 'Tambah Pengguna' : 'Tambah Kamar'}
-          </button>
-        </div>
-        <div className="flex items-center gap-3 bg-slate-100 p-1.5 rounded-2xl shadow-inner">
-          <button onClick={() => setViewType('cards')} className={`p-3 rounded-xl transition-all duration-300 ${viewType === 'cards' ? 'bg-white text-slate-900 shadow-sm scale-105' : 'text-slate-400 hover:text-slate-600'}`} title="Grid View">
-            <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M4 5h6v6H4V5zM14 5h6v6h-6V5zM4 15h6v6H4v-6zm10 0h6v6h-6v-6z" /></svg>
-          </button>
-          <button onClick={() => setViewType('table')} className={`p-3 rounded-xl transition-all duration-300 ${viewType === 'table' ? 'bg-white text-slate-900 shadow-sm scale-105' : 'text-slate-400 hover:text-slate-600'}`} title="Table View">
-            <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M4 6h16M4 12h16M4 18h16" /></svg>
-          </button>
-        </div>
-      </div>
-      )}
-
-      {activeTab === 'users' ? (
-        <div className="animate-slide-up">
-          {viewType === 'cards' ? (
-            <div>
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-                {paginatedUsers.map((u, idx) => (
-                  <div key={u.uid} className={`bg-white rounded-[2rem] p-6 border border-slate-100 shadow-sm hover:shadow-md transition-all group flex flex-col justify-between card-hover animate-fade-in-up stagger-${Math.min((idx % 4) + 1, 4)}`}>
-                    <div className="flex items-center gap-4 mb-6">
-                      <div className="h-14 w-14 bg-slate-100 rounded-2xl overflow-hidden shrink-0 border-2 border-slate-50">
-                        {u.photoUrl ? <img src={u.photoUrl} className="w-full h-full object-cover" /> : <div className="h-full w-full flex items-center justify-center text-xl font-black text-slate-300">{u.displayName.charAt(0)}</div>}
-                      </div>
-                      <div className="min-w-0">
-                        <h4 className="font-black text-slate-900 truncate leading-tight text-sm">{u.displayName}</h4>
-                        <p className="text-[10px] text-slate-400 font-medium truncate">{u.email}</p>
-                        <div className="flex items-center gap-1 mt-2">
-                          <span className={`inline-block px-2 py-0.5 rounded-lg text-[7px] font-black uppercase tracking-widest ${u.role === 'admin' ? 'bg-red-100 text-red-600' : u.role === 'tukang_galon' ? 'bg-amber-100 text-amber-600' : 'bg-blue-100 text-blue-600'}`}>{u.role}</span>
-                          {u.status === 'cuti' && <span className="inline-block px-2 py-0.5 rounded-lg text-[7px] font-black uppercase tracking-widest bg-amber-100 text-amber-600">CUTI</span>}
-                        </div>
-                      </div>
-                    </div>
-                    <div>
-                      <div className="grid grid-cols-2 gap-2 mb-6">
-                        <div className="bg-slate-50 p-3 rounded-xl text-center">
-                          <p className="text-[7px] font-black text-slate-400 uppercase tracking-widest">Kamar</p>
-                          <p className="text-[10px] font-black text-slate-900 truncate">{rooms.find(r => r.id === u.roomId)?.name || 'N/A'}</p>
-                        </div>
-                        <div className="bg-slate-50 p-3 rounded-xl text-center">
-                          <p className="text-[7px] font-black text-slate-400 uppercase tracking-widest">Bypass</p>
-                          <p className="text-[10px] font-black text-slate-900">{u.bypassQuota}/{u.maxBypassQuota}</p>
-                        </div>
-                      </div>
-                      <div className="flex gap-2">
-                        <button onClick={() => openUserAction(u, 'user-detail')} className="flex-1 py-3 bg-slate-100 text-slate-900 rounded-xl text-[9px] font-black uppercase tracking-widest hover:bg-slate-200 transition-all btn-hover-lift">Detail</button>
-                        <button onClick={() => openUserAction(u, 'edit')} className="p-3 bg-slate-900 text-white rounded-xl hover:bg-black transition-all shadow-sm btn-hover-lift hover-pop"><svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" /></svg></button>
-                        <button onClick={() => openUserAction(u, 'delete')} className="p-3 bg-red-50 text-red-500 rounded-xl hover:bg-red-500 hover:text-white transition-all shadow-sm btn-hover-lift hover-wiggle"><svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg></button>
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-              <div className="mt-4">
-                <PaginationControls currentPage={usersPage} totalPages={totalUserPages} onPageChange={setUsersPage} />
-              </div>
-            </div>
-          ) : (
-            <div className="bg-white rounded-[2rem] border border-slate-100 shadow-sm overflow-hidden animate-in fade-in duration-300">
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse min-w-[800px]">
-                  <thead>
-                    <tr className="bg-slate-50 border-b border-slate-100">
-                      <th className="px-6 py-4 text-[9px] font-black text-slate-400 uppercase tracking-widest">Foto</th>
-                      <th className="px-6 py-4 text-[9px] font-black text-slate-400 uppercase tracking-widest">Nama / Email</th>
-                      <th className="px-6 py-4 text-[9px] font-black text-slate-400 uppercase tracking-widest">Role</th>
-                      <th className="px-6 py-4 text-[9px] font-black text-slate-400 uppercase tracking-widest">Kamar</th>
-                      <th className="px-6 py-4 text-[9px] font-black text-slate-400 uppercase tracking-widest text-right">Aksi</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 text-slate-900">
-                    {paginatedUsers.map(u => (
-                      <tr key={u.uid} className="hover:bg-slate-50/50 transition-colors">
-                        <td className="px-6 py-4"><div className="h-10 w-10 bg-slate-100 rounded-xl overflow-hidden">{u.photoUrl ? <img src={u.photoUrl} className="w-full h-full object-cover" /> : <div className="h-full w-full flex items-center justify-center text-xs font-black text-slate-300">{u.displayName.charAt(0)}</div>}</div></td>
-                        <td className="px-6 py-4"><p className="font-black text-xs">{u.displayName}</p><p className="text-[10px] text-slate-400">{u.email}</p></td>
-                        <td className="px-6 py-4"><span className={`inline-block px-2 py-0.5 rounded-lg text-[8px] font-black uppercase tracking-widest ${u.role === 'admin' ? 'bg-red-100 text-red-600' : u.role === 'tukang_galon' ? 'bg-amber-100 text-amber-600' : 'bg-blue-100 text-blue-600'}`}>{u.role}</span></td>
-                        <td className="px-6 py-4"><p className="text-[10px] font-black">{rooms.find(r => r.id === u.roomId)?.name || '-'}</p></td>
-                        <td className="px-6 py-4 text-right">
-                          <div className="flex justify-end gap-2">
-                            <button onClick={() => openUserAction(u, 'user-detail')} className="p-2 bg-slate-100 text-slate-600 hover:bg-blue-600 hover:text-white rounded-lg transition-all shadow-sm"><svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg></button>
-                            <button onClick={() => openUserAction(u, 'edit')} className="p-2 bg-slate-100 text-slate-600 hover:bg-slate-900 hover:text-white rounded-lg transition-all shadow-sm"><svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" /></svg></button>
-                            <button onClick={() => openUserAction(u, 'delete')} className="p-2 bg-red-50 text-red-500 hover:bg-red-600 hover:text-white rounded-lg transition-all shadow-sm"><svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg></button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                <div className="px-6 py-4 bg-slate-50 border-t border-slate-100"><PaginationControls currentPage={usersPage} totalPages={totalUserPages} onPageChange={setUsersPage} /></div>
-              </div>
-            </div>
-          )}
-        </div>
-      ) : activeTab === 'rooms' ? (
-        <div className="animate-slide-up">
-          {viewType === 'cards' ? (
-            <div>
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-                {paginatedRooms.map(r => (
-                  <div key={r.id} className="bg-white rounded-[2.5rem] p-8 border border-slate-100 shadow-sm hover:shadow-xl transition-all group animate-in fade-in duration-300 flex flex-col h-full justify-between">
-                    <div>
-                      <div className="flex justify-between items-start mb-6">
-                        <div className="h-12 w-12 bg-slate-900 rounded-2xl flex items-center justify-center text-white shadow-lg">
-                          <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m4 0h1m-5 4h1m4 0h1m-5 4h1m4 0h1m-5 4h1m4 0h1m-5 4h1m4 0h1m-5 4h1m4 0h1m-5 4h1m4 0h1m-5 4h1m4 0h1m-5 4h1m4 0h1m-5 4h1m4 0h1m-5 4h1m4 0h1m-5 4h1m4 0h1m-5 4h1" /></svg>
-                        </div>
-                        <div className="text-right">
-                          <p className="text-[8px] font-black text-slate-400 uppercase tracking-widest">Cycle</p>
-                          <p className="text-lg font-black text-slate-900">#{r.cycleCount || 0}</p>
-                        </div>
-                      </div>
-                      <h3 className="text-xl font-black text-slate-900 mb-2 truncate">{r.name}</h3>
-                      <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-8">{r.memberUids.length} Penghuni</p>
-                    </div>
-                    <div className="flex gap-2">
-                      <button onClick={() => openRoomAction(r, 'room-detail')} className="flex-1 py-3 bg-slate-50 text-slate-900 rounded-xl text-[9px] font-black uppercase tracking-widest hover:bg-slate-100 transition-all shadow-sm">Detail</button>
-                      <button onClick={() => openRoomAction(r, 'edit-room')} className="p-3 bg-slate-900 text-white rounded-xl transition-all hover:bg-black shadow-sm" title="Edit Kamar"><svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" /></svg></button>
-                      <button onClick={() => openRoomAction(r, 'delete-room')} className="p-3 bg-red-50 text-red-500 rounded-xl transition-all hover:bg-red-500 hover:text-white shadow-sm" title="Hapus Kamar"><svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg></button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-              <div className="mt-4">
-                <PaginationControls currentPage={roomsPage} totalPages={totalRoomPages} onPageChange={setUsersPage} />
-              </div>
-            </div>
-          ) : (
-            <div className="bg-white rounded-[2rem] border border-slate-100 shadow-sm overflow-hidden animate-in fade-in duration-300">
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse min-w-[800px]">
-                  <thead>
-                    <tr className="bg-slate-50 border-b border-slate-100">
-                      <th className="px-6 py-4 text-[9px] font-black text-slate-400 uppercase tracking-widest">Identitas Kamar</th>
-                      <th className="px-6 py-4 text-[9px] font-black text-slate-400 uppercase tracking-widest">Penghuni</th>
-                      <th className="px-6 py-4 text-[9px] font-black text-slate-400 uppercase tracking-widest">Cycle</th>
-                      <th className="px-6 py-4 text-[9px] font-black text-slate-400 uppercase tracking-widest text-right">Aksi</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 text-slate-900">
-                    {paginatedRooms.map(r => (
-                      <tr key={r.id} className="hover:bg-slate-50/50 transition-colors">
-                        <td className="px-6 py-4"><div className="flex items-center gap-3"><div className="h-8 w-8 bg-slate-900 rounded-lg flex items-center justify-center text-white"><svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m4 0h1m-5 4h1m4 0h1m-5 4h1m4 0h1m-5 4h1m4 0h1m-5 4h1m4 0h1m-5 4h1m4 0h1m-5 4h1m4 0h1m-5 4h1m4 0h1m-5 4h1m4 0h1m-5 4h1m4 0h1m-5 4h1m4 0h1m-5 4h1m4 0h1m-5 4h1" /></svg></div><p className="font-black text-sm">{r.name}</p></div></td>
-                        <td className="px-6 py-4"><span className="text-xs font-bold text-slate-600 bg-slate-100 px-3 py-1 rounded-full">{r.memberUids.length} Orang</span></td>
-                        <td className="px-6 py-4"><p className="text-xs font-black text-slate-900">#{r.cycleCount || 0}</p></td>
-                        <td className="px-6 py-4 text-right">
-                          <div className="flex justify-end gap-2">
-                            <button onClick={() => openRoomAction(r, 'room-detail')} className="p-2 bg-slate-100 text-slate-600 hover:bg-blue-600 hover:text-white rounded-lg transition-all shadow-sm" title="Detail Kamar"><svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg></button>
-                            <button onClick={() => openRoomAction(r, 'edit-room')} className="p-2 bg-slate-100 text-slate-600 hover:bg-slate-900 hover:text-white rounded-lg transition-all shadow-sm" title="Edit Kamar"><svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" /></svg></button>
-                            <button onClick={() => openRoomAction(r, 'delete-room')} className="p-2 bg-red-50 text-red-500 hover:bg-red-600 hover:text-white rounded-lg transition-all shadow-sm" title="Hapus Kamar"><svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg></button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                <div className="px-6 py-4 bg-slate-50 border-t border-slate-100"><PaginationControls currentPage={roomsPage} totalPages={totalRoomPages} onPageChange={setRoomsPage} /></div>
-              </div>
-            </div>
-          )}
-        </div>
-      ) : (
-        <div className="space-y-12 animate-slide-up">
-          <div className="bg-white rounded-[2.5rem] p-8 md:p-12 border border-slate-100 shadow-sm flex flex-col md:flex-row gap-10">
-            <div className="flex-1 space-y-8">
-              <h2 className="text-2xl font-black text-slate-900 tracking-tight">Kustomisasi Branding</h2>
-              <div className="relative group max-w-xs">
-                <div className="aspect-square bg-slate-50 border-2 border-dashed border-slate-200 rounded-[3rem] flex items-center justify-center overflow-hidden transition-all group-hover:bg-blue-50/50 group-hover:border-blue-200">
-                  {settings?.logoUrl ? <img src={settings.logoUrl} className="w-full h-full object-contain p-4 transition-transform group-hover:scale-105" /> : <div className="text-center p-8 text-slate-300"><svg className="w-10 h-10 mx-auto mb-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2-2v12a2 2 0 002 2z" /></svg><p className="text-[10px] font-black uppercase tracking-widest">Belum ada logo</p></div>}
-                  <input type="file" className="absolute inset-0 opacity-0 cursor-pointer" accept="image/png,image/jpeg" onChange={handleLogoUpload} disabled={uploadingLogo} />
-                  {uploadingLogo && <div className="absolute inset-0 bg-white/60 backdrop-blur-sm flex items-center justify-center"><div className="w-8 h-8 border-4 border-blue-600 border-t-transparent rounded-full animate-spin"></div></div>}
-                </div>
-                <div className="mt-4 flex gap-3">
-                  <button onClick={() => document.querySelector<HTMLInputElement>('input[type="file"]')?.click()} className="flex-1 py-3 bg-slate-900 text-white rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-black transition-all shadow-lg">Upload Logo</button>
-                  {settings?.logoUrl && <button onClick={handleResetLogo} className="p-3 bg-red-50 text-red-500 rounded-xl hover:bg-red-500 hover:text-white transition-all shadow-sm"><svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg></button>}
-                </div>
-              </div>
-            </div>
-            <div className="flex-1 space-y-6"><div className="bg-slate-50 p-8 rounded-[2.5rem] border border-slate-100"><h4 className="text-sm font-black text-slate-900 uppercase tracking-widest mb-4">Preview Branding</h4><div className="space-y-6"><div className="bg-white p-4 rounded-2xl shadow-sm flex items-center gap-4"><div className="h-10 w-10 bg-slate-900 rounded-xl flex items-center justify-center p-2 text-white">{settings?.logoUrl ? <img src={settings.logoUrl} className="w-full h-full object-contain" /> : <svg className="w-full h-full" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" /></svg>}</div><p className="font-black text-slate-900 text-sm">Header App</p></div><div className="bg-white p-10 rounded-2xl shadow-sm text-center"><div className="w-20 h-20 bg-slate-900 rounded-[2rem] mx-auto mb-4 flex items-center justify-center p-4 text-white">{settings?.logoUrl ? <img src={settings.logoUrl} className="w-full h-full object-contain" /> : <svg className="w-full h-full" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" /></svg>}</div><p className="font-black text-slate-900 text-sm mb-1">GalonAsrama</p><p className="text-[8px] font-black text-slate-400 uppercase tracking-widest">Halaman Auth</p></div></div></div></div>
-          </div>
-
-          {/* Pengaturan Notifikasi WA */}
-          <div className="bg-white rounded-[2.5rem] p-8 md:p-12 border border-slate-100 shadow-sm">
-            <div className="flex items-center justify-between gap-6">
-              <div className="space-y-2">
-                <h2 className="text-2xl font-black text-slate-900 tracking-tight">Notifikasi WhatsApp</h2>
-                <p className="text-xs font-bold text-slate-400">Kirim pesan otomatis setiap ada pergantian giliran belanja galon atau bypass.</p>
-              </div>
-              <div className="flex items-center gap-4">
-                <span className={`text-[10px] font-black uppercase tracking-widest ${settings?.isWANotificationsEnabled ? 'text-emerald-600' : 'text-slate-400'}`}>
-                  {settings?.isWANotificationsEnabled ? 'Aktif' : 'Mati'}
-                </span>
-                <button
-                  onClick={toggleWANotifications}
-                  disabled={actionLoading}
-                  className={`relative w-16 h-8 rounded-full transition-all duration-300 flex items-center px-1 ${settings?.isWANotificationsEnabled ? 'bg-emerald-500 shadow-lg shadow-emerald-200' : 'bg-slate-200 shadow-inner'}`}
-                >
-                  <div className={`w-6 h-6 bg-white rounded-full shadow-md transform transition-transform duration-300 ${settings?.isWANotificationsEnabled ? 'translate-x-8' : 'translate-x-0'}`}></div>
-                </button>
-              </div>
-            </div>
-          </div>
+      {/* Mobile slide-over sidebar */}
+      {sidebarOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden flex">
+          <div className="fixed inset-0 bg-slate-900/40" onClick={() => setSidebarOpen(false)} />
+          <div className="relative z-10 h-full">{sidebarContent}</div>
         </div>
       )}
 
-      {/* MODALS */}
-      <Modal isOpen={modalMode === 'room-detail'} onClose={() => setModalMode(null)} title={`Detail: ${selectedRoom?.name}`} maxWidth="max-w-4xl">
-        {selectedRoom && (
-          <div className="space-y-10 animate-slide-up">
-            {/* BANNER PENANGGUNG JAWAB AKTIF SESUAI GAMBAR */}
-            {getActiveMember(selectedRoom) && (
-              <div className="bg-blue-50/50 rounded-[2rem] p-6 border border-blue-100 flex items-center justify-between shadow-sm animate-in fade-in slide-in-from-top-4 duration-500">
-                <div className="flex items-center gap-5">
-                  <div className="h-16 w-16 bg-blue-600 rounded-3xl flex items-center justify-center text-white text-2xl font-black shadow-lg shadow-blue-200 relative overflow-hidden">
-                    {getActiveMember(selectedRoom)?.photoUrl ? (
-                      <img src={getActiveMember(selectedRoom)!.photoUrl} className="w-full h-full object-cover rounded-3xl" />
-                    ) : (
-                      <span>{getActiveMember(selectedRoom)!.displayName.charAt(0)}</span>
-                    )}
-                  </div>
-                  <div>
-                    <p className="text-[10px] font-black text-blue-600 uppercase tracking-widest mb-1">Penanggung Jawab Aktif</p>
-                    <h4 className="text-2xl font-black text-slate-900 leading-none">{getActiveMember(selectedRoom)?.displayName}</h4>
-                  </div>
-                </div>
-                <div className="hidden sm:block">
-                  <div className="px-6 py-2.5 bg-blue-500/10 text-blue-600 rounded-full text-[10px] font-black uppercase tracking-widest border border-blue-200 shadow-sm">
-                    Sedang Giliran
-                  </div>
-                </div>
-              </div>
+      {/* Main area */}
+      <div className="flex-1 flex flex-col min-w-0 lg:pl-60">
+        {/* Top bar */}
+        <header className="sticky top-0 z-20 h-14 bg-white border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setSidebarOpen(true)}
+              className="lg:hidden h-8 w-8 rounded-lg border border-slate-200 flex items-center justify-center text-slate-600 hover:bg-slate-50"
+              aria-label="Buka menu"
+            >
+              <Menu className="w-4 h-4" />
+            </button>
+            <div className="min-w-0">
+              <h1 className="text-sm sm:text-base font-semibold text-slate-900 truncate">
+                {sectionMeta[section].title}
+              </h1>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {section === 'rooms' && (
+              <GlassButton
+                size="sm"
+                material="tinted"
+                className="bg-blue-600 text-white"
+                icon={<Plus />}
+                iconPosition="start"
+                onClick={() => { setRoomFormData({ name: '' }); setModalMode('create-room'); }}
+              >
+                Tambah kamar
+              </GlassButton>
             )}
+            {section === 'users' && (
+              <GlassButton
+                size="sm"
+                material="tinted"
+                className="bg-blue-600 text-white"
+                icon={<Plus />}
+                iconPosition="start"
+                onClick={() => {
+                  setUserFormData({
+                    displayName: '', email: '', password: '', phoneNumber: '',
+                    bypassQuota: 3, maxBypassQuota: 3, skipCredits: 0, bypassDebt: 0,
+                    turnOrder: 0, role: 'student', roomId: '', status: 'aktif'
+                  });
+                  setModalMode('create-user');
+                }}
+              >
+                Tambah pengguna
+              </GlassButton>
+            )}
+            {section === 'purchases' && (
+              <GlassButton size="sm" icon={<Download />} iconPosition="start" onClick={handleExportCSV}>
+                Export CSV
+              </GlassButton>
+            )}
+          </div>
+        </header>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6 text-center md:text-left">
-              <div className="bg-slate-900 p-8 rounded-[2.5rem] text-white shadow-xl"><p className="text-[9px] font-black text-blue-400 uppercase tracking-widest mb-2">Total Pengeluaran</p><h4 className="text-3xl font-black">Rp {purchases.filter(p => p.roomId === selectedRoom.id).reduce((acc, curr) => acc + curr.cost, 0).toLocaleString()}</h4></div>
-              <div className="bg-white p-8 rounded-[2.5rem] border border-slate-100 shadow-sm"><p className="text-[9px] font-black text-slate-400 uppercase tracking-widest mb-2">Volume Galon</p><h4 className="text-3xl font-black text-slate-900">{purchases.filter(p => p.roomId === selectedRoom.id).length} Unit</h4></div>
-              <div className="bg-blue-600 p-8 rounded-[2.5rem] text-white shadow-xl"><p className="text-[9px] font-black text-blue-200 uppercase tracking-widest mb-2">Cycle Sekarang</p><h4 className="text-3xl font-black">Cycle #{selectedRoom.cycleCount || 0}</h4></div>
-            </div>
+        <main className="flex-1 px-4 sm:px-6 py-6 max-w-[1440px] w-full mx-auto space-y-6">
+          <p className="text-xs text-slate-500 -mt-2">{sectionMeta[section].subtitle}</p>
 
-            <div className="flex bg-slate-100 p-1.5 rounded-2xl overflow-x-auto no-scrollbar">
-              {['members', 'history', 'insights'].map(tab => (
-                <button key={tab} onClick={() => setRoomModalTab(tab as any)} className={`flex-1 py-4 px-6 rounded-xl font-black text-[11px] uppercase tracking-[0.2em] transition-all whitespace-nowrap ${roomModalTab === tab ? 'bg-white shadow-xl text-slate-900 scale-[1.02]' : 'text-slate-400 hover:text-slate-600'}`}>{tab === 'members' ? 'Penghuni' : tab === 'history' ? 'Transaksi' : 'Insight'}</button>
-              ))}
-            </div>
-            {roomModalTab === 'members' ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 animate-slide-up">
-                {users.filter(u => u.roomId === selectedRoom.id).sort((a, b) => a.turnOrder - b.turnOrder).map(m => (
-                  <div key={m.uid} className="flex flex-col p-6 bg-white rounded-[2rem] border border-slate-100 shadow-sm"><div className="flex items-center gap-4 mb-4"><div className="h-12 w-12 bg-slate-50 rounded-xl overflow-hidden">{m.photoUrl ? <img src={m.photoUrl} className="w-full h-full object-cover" /> : <span className="font-black text-sm text-slate-300 flex items-center justify-center h-full">{m.displayName.charAt(0)}</span>}</div><div><p className="text-sm font-black text-slate-900 truncate">{m.displayName}</p><p className="text-[9px] font-bold text-slate-400">Order #{m.turnOrder}</p></div></div><div className="grid grid-cols-2 gap-2"><div className="bg-slate-50 p-3 rounded-xl"><p className="text-[8px] font-black text-slate-400 uppercase tracking-widest">Total</p><p className="text-xs font-black text-slate-900">{purchases.filter(p => p.buyerUid === m.uid && p.roomId === selectedRoom.id).length} Galon</p></div><div className="bg-slate-50 p-3 rounded-xl"><p className="text-[8px] font-black text-slate-400 uppercase tracking-widest">Quota</p><p className="text-xs font-black text-slate-900">{m.bypassQuota}/{m.maxBypassQuota}</p></div></div></div>
-                ))}
+          {/* ================= RINGKASAN ================= */}
+          {section === 'overview' && (
+            <div className="space-y-6">
+              {/* 4 clean stat cards */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="bg-white border border-slate-200 rounded-xl p-5">
+                  <p className="text-xs font-medium text-slate-500">Total pengguna</p>
+                  <p className="text-2xl font-semibold text-slate-900 mt-1.5 tabular-nums">{analytics.totalUsers}</p>
+                  <p className="text-xs text-slate-500 mt-1 tabular-nums">{analytics.activeStudents} aktif, {analytics.cutiStudents} cuti</p>
+                </div>
+                <div className="bg-white border border-slate-200 rounded-xl p-5">
+                  <p className="text-xs font-medium text-slate-500">Kamar terdaftar</p>
+                  <p className="text-2xl font-semibold text-slate-900 mt-1.5 tabular-nums">{analytics.totalRooms}</p>
+                  <p className={`text-xs mt-1 tabular-nums ${analytics.emptyRooms > 0 ? 'text-rose-600 font-medium' : 'text-slate-500'}`}>
+                    {analytics.emptyRooms > 0 ? `${analytics.emptyRooms} kamar air habis` : 'Semua air tersedia'}
+                  </p>
+                </div>
+                <div className="bg-white border border-slate-200 rounded-xl p-5">
+                  <p className="text-xs font-medium text-slate-500">Pengeluaran bulan ini</p>
+                  <p className="text-2xl font-semibold text-slate-900 mt-1.5 tabular-nums">
+                    Rp {analytics.monthSpend.toLocaleString()}
+                  </p>
+                  <p className="text-xs text-slate-500 mt-1 tabular-nums">{analytics.monthGallons} galon dari {analytics.totalGallons} total</p>
+                </div>
+                <div className="bg-white border border-slate-200 rounded-xl p-5">
+                  <p className="text-xs font-medium text-slate-500">Pesanan kurir aktif</p>
+                  <p className="text-2xl font-semibold text-slate-900 mt-1.5 tabular-nums">{analytics.activeDeliveries}</p>
+                  <p className="text-xs text-slate-500 mt-1 tabular-nums">{analytics.onlineCouriers}/{analytics.couriersCount} kurir online</p>
+                </div>
               </div>
-            ) : roomModalTab === 'history' ? (
-              <div className="space-y-4 animate-slide-up">
-                {purchases.filter(p => p.roomId === selectedRoom.id).length === 0 ? (<div className="py-20 text-center text-[11px] font-black text-slate-300 uppercase italic">Belum ada transaksi</div>) : (
-                  <>
-                    <div className="space-y-3">
-                      {purchases.filter(p => p.roomId === selectedRoom.id).slice((historyPage - 1) * ITEMS_PER_PAGE, historyPage * ITEMS_PER_PAGE).map(p => (
-                        <div key={p.id} className="bg-white p-4 rounded-[2rem] border border-slate-100 flex items-center justify-between group hover:border-blue-200 transition-all shadow-sm"><div className="flex items-center gap-5"><div onClick={() => { if (p.photoUrls?.length > 0) { setPreviewPhotos(p.photoUrls); setActivePreviewIdx(0); } }} className="h-16 w-16 rounded-2xl bg-slate-100 overflow-hidden cursor-pointer shrink-0 shadow-sm">{p.photoUrls?.[0] && <img src={p.photoUrls[0]} className="w-full h-full object-cover" />}</div><div className="min-w-0"><div><p className="font-black text-sm text-slate-900 truncate">{p.buyerName}</p></div><p className="text-[10px] text-slate-400 font-bold">{formatDate(p.timestamp)}</p><p className="text-sm font-black text-blue-600 mt-1">Rp {p.cost.toLocaleString()}</p></div></div><button onClick={() => { setPreviewPhotos(p.photoUrls); setActivePreviewIdx(0); }} className="p-3 bg-slate-50 text-slate-400 hover:bg-blue-600 hover:text-white rounded-xl transition-all shadow-sm"><svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" /></svg></button></div>
+
+              {/* Chart + Top Pembeli */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                <div className="lg:col-span-8 bg-white border border-slate-200 rounded-xl p-5">
+                  <div className="flex items-center justify-between mb-6">
+                    <div>
+                      <h2 className="text-sm font-semibold text-slate-900">Pengeluaran 6 bulan terakhir</h2>
+                      <p className="text-xs text-slate-500 mt-0.5 tabular-nums">Total sepanjang waktu: Rp {analytics.totalSpend.toLocaleString()}</p>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-6 gap-3 h-48 items-end border-b border-slate-100 pb-3">
+                    {analytics.monthlySeries.map((m, idx) => {
+                      const pct = m.spend > 0 ? Math.max(6, Math.round((m.spend / analytics.maxMonthSpend) * 100)) : 2;
+                      const isCurrent = idx === analytics.monthlySeries.length - 1;
+                      return (
+                        <div key={m.key} className="flex flex-col items-center justify-end h-full gap-2">
+                          <span className="text-[11px] text-slate-500 tabular-nums">
+                            {m.spend > 0 ? `${Math.round(m.spend / 1000)}k` : '0'}
+                          </span>
+                          <div
+                            className={`w-full max-w-[44px] rounded-t-md transition-all ${
+                              isCurrent ? 'bg-blue-600' : 'bg-slate-200 hover:bg-slate-300'
+                            }`}
+                            style={{ height: `${pct}%` }}
+                            title={`${m.label}: Rp ${m.spend.toLocaleString()} (${m.count} galon)`}
+                          />
+                          <span className={`text-xs ${isCurrent ? 'font-medium text-slate-900' : 'text-slate-500'}`}>
+                            {m.label}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="lg:col-span-4 bg-white border border-slate-200 rounded-xl p-5">
+                  <h2 className="text-sm font-semibold text-slate-900 mb-4">Pembeli terbanyak</h2>
+                  {analytics.topBuyers.length === 0 ? (
+                    <p className="text-xs text-slate-400 py-6 text-center">Belum ada transaksi</p>
+                  ) : (
+                    <div className="divide-y divide-slate-100">
+                      {analytics.topBuyers.map((b, i) => (
+                        <div key={b.name + i} className="py-2.5 flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span className="text-xs text-slate-400 tabular-nums w-4">{i + 1}</span>
+                            <span className="text-sm text-slate-800 truncate">{b.name}</span>
+                          </div>
+                          <span className="text-xs font-medium text-slate-600 tabular-nums shrink-0">{b.count}x</span>
+                        </div>
                       ))}
                     </div>
-                    <PaginationControls currentPage={historyPage} totalPages={Math.ceil(purchases.filter(p => p.roomId === selectedRoom.id).length / ITEMS_PER_PAGE)} onPageChange={setHistoryPage} />
-                  </>
-                )}
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-                <div className="space-y-4"><h5 className="text-[11px] font-black text-emerald-600 uppercase tracking-widest px-2">Hero (Helpers)</h5><div className="space-y-3 max-h-[300px] overflow-y-auto custom-scrollbar pr-2">{(() => {
-                  const roomMemberUids = new Set(users.filter(u => u.roomId === selectedRoom.id).map(u => u.uid));
-                  return users.filter(u => u.roomId === selectedRoom.id && u.helpedBy && Object.keys(u.helpedBy).length > 0).map(helper => {
-                    const roomEntries = (Object.entries(helper.helpedBy!) as [string, InteractionRecord][]).filter(([helpeeUid]) => roomMemberUids.has(helpeeUid));
-                    if (roomEntries.length === 0) return null;
-                    return (<div key={helper.uid} className="bg-white p-4 rounded-3xl border border-slate-100 shadow-sm space-y-3"><p className="text-xs font-black text-slate-900">{helper.displayName}</p> {roomEntries.map(([helpeeUid, record]) => (<div key={helpeeUid} className="flex justify-between text-[10px] font-bold text-slate-400"><span>Membantu {record.name}</span><span className="text-emerald-600 font-black">{record.count}x</span></div>))}</div>);
-                  }).filter(Boolean);
-                })()}</div></div>
-                <div className="space-y-4"><h5 className="text-[11px] font-black text-red-600 uppercase tracking-widest px-2">Bypass (Debtors)</h5><div className="space-y-3 max-h-[300px] overflow-y-auto custom-scrollbar pr-2">{(() => {
-                  const roomMemberUids = new Set(users.filter(u => u.roomId === selectedRoom.id).map(u => u.uid));
-                  return users.filter(u => u.roomId === selectedRoom.id && u.borrowedFrom && Object.keys(u.borrowedFrom).length > 0).map(borrower => {
-                    const roomEntries = (Object.entries(borrower.borrowedFrom!) as [string, InteractionRecord][]).filter(([heroUid]) => roomMemberUids.has(heroUid));
-                    if (roomEntries.length === 0) return null;
-                    return (<div key={borrower.uid} className="bg-white p-4 rounded-3xl border border-slate-100 shadow-sm space-y-3"><p className="text-xs font-black text-slate-900">{borrower.displayName}</p> {roomEntries.map(([heroUid, record]) => (<div key={heroUid} className="flex justify-between text-[10px] font-bold text-slate-400"><span>Hutang ke {record.name}</span><span className="text-red-600 font-black">{record.count}x</span></div>))}</div>);
-                  }).filter(Boolean);
-                })()}</div></div>
-              </div>
-            )}
-            <button onClick={() => setModalMode(null)} className="w-full py-5 bg-slate-900 text-white rounded-[1.8rem] font-black text-[10px] uppercase tracking-widest shadow-xl">TUTUP DETAIL</button>
-          </div>
-        )}
-      </Modal>
-
-      <Modal isOpen={modalMode === 'edit-room'} onClose={() => setModalMode(null)} title="Manajemen Kamar & Anggota" maxWidth="max-w-4xl">
-        {selectedRoom && (
-          <div className="space-y-10">
-            <form onSubmit={handleUpdateRoom} className="space-y-6"><div><label className={labelClass}>Nama Kamar</label><div className="flex gap-3"><input type="text" value={roomFormData.name} onChange={e => setRoomFormData({ name: e.target.value })} className={inputClass} required /><button type="submit" disabled={actionLoading} className="px-8 py-4 bg-slate-900 text-white rounded-xl font-black text-[10px] uppercase tracking-widest shadow-xl">Simpan</button></div></div></form>
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 pt-8 border-t border-slate-100">
-              <div className="space-y-6">
-                <h5 className="text-[11px] font-black text-blue-600 uppercase tracking-widest flex items-center gap-2">
-                  <div className="w-2 h-2 rounded-full bg-blue-500"></div>
-                  Penghuni Aktif (Urutan Belanja)
-                </h5>
-                <div className="space-y-3 max-h-[350px] overflow-y-auto custom-scrollbar pr-2">
-                  {users.filter(u => u.roomId === selectedRoom.id).sort((a, b) => a.turnOrder - b.turnOrder).length === 0 ? (
-                    <div className="py-10 text-center text-[10px] font-bold text-slate-300 italic">Kamar sedang kosong</div>
-                  ) : (
-                    users.filter(u => u.roomId === selectedRoom.id).sort((a, b) => a.turnOrder - b.turnOrder).map((m, idx) => (
-                      <div key={m.uid} className={`p-3 border rounded-2xl flex items-center justify-between shadow-sm group transition-all ${idx === selectedRoom.currentTurnIndex ? 'bg-blue-50 border-blue-200' : 'bg-white border-slate-100'}`}>
-                        <div className="flex items-center gap-3">
-                          <div className="relative">
-                            <div className="h-10 w-10 bg-slate-100 rounded-xl overflow-hidden border-2 border-white shadow-sm flex items-center justify-center">
-                              {m.photoUrl ? <img src={m.photoUrl} className="w-full h-full object-cover" /> : <div className="font-black text-xs text-slate-300">{m.displayName.charAt(0)}</div>}
-                            </div>
-                            <div className="absolute -top-2 -left-2 bg-slate-900 text-white text-[8px] font-black h-5 w-5 rounded-lg flex items-center justify-center border-2 border-white shadow-sm" title={`Turn Order #${m.turnOrder}`}>
-                              {m.turnOrder}
-                            </div>
-                          </div>
-                          <div className="min-w-0">
-                            <p className="text-[11px] font-black text-slate-900 truncate">{m.displayName}</p>
-                            {idx === selectedRoom.currentTurnIndex && <p className="text-[7px] font-black text-blue-600 uppercase tracking-widest">Penanggung Jawab</p>}
-                          </div>
-                        </div>
-                        <button onClick={() => toggleRoomMember(m.uid, selectedRoom.id, 'remove')} disabled={actionLoading} className="p-2 bg-red-50 text-red-500 rounded-xl opacity-0 group-hover:opacity-100 transition-all hover:bg-red-500 hover:text-white" title="Keluarkan dari Kamar">
-                          <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
-                        </button>
-                      </div>
-                    ))
                   )}
                 </div>
               </div>
-              <div className="space-y-6">
-                <h5 className="text-[11px] font-black text-emerald-600 uppercase tracking-widest flex items-center gap-2">
-                  <div className="w-2 h-2 rounded-full bg-emerald-500"></div>
-                  Siswa Tersedia (Belum Ada Kamar)
-                </h5>
-                <div className="space-y-3 max-h-[350px] overflow-y-auto custom-scrollbar pr-2">
-                  {users.filter(u => u.role === 'student' && !u.roomId).length === 0 ? (
-                    <div className="py-10 text-center text-[10px] font-bold text-slate-300 italic">Tidak ada siswa tersedia</div>
-                  ) : (
-                    users.filter(u => u.role === 'student' && !u.roomId).map(u => (
-                      <div key={u.uid} className="p-3 bg-white border border-slate-100 rounded-2xl flex items-center justify-between shadow-sm">
-                        <div className="flex items-center gap-3">
-                          <div className="h-9 w-9 bg-slate-50 border border-slate-100 rounded-xl overflow-hidden flex items-center justify-center">
-                            {u.photoUrl ? <img src={u.photoUrl} className="w-full h-full object-cover" /> : <div className="text-[10px] font-black text-slate-300">{u.displayName.charAt(0)}</div>}
-                          </div>
-                          <p className="text-[11px] font-black text-slate-900 truncate">{u.displayName}</p>
-                        </div>
-                        <button onClick={() => toggleRoomMember(u.uid, null, 'add')} disabled={actionLoading} className="px-4 py-1.5 bg-emerald-50 text-emerald-600 rounded-xl font-black text-[9px] uppercase hover:bg-emerald-500 hover:text-white transition-all">TAMBAH</button>
-                      </div>
-                    ))
-                  )}
+
+              {/* Status Kamar Data Table */}
+              <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+                <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+                  <h2 className="text-sm font-semibold text-slate-900">Status kamar</h2>
+                  <button
+                    type="button"
+                    onClick={() => selectNav('rooms')}
+                    className="text-xs font-medium text-blue-600 hover:text-blue-700 cursor-pointer"
+                  >
+                    Kelola semua
+                  </button>
+                </div>
+                <div className="overflow-x-auto custom-scrollbar">
+                  <table className="w-full text-left border-collapse min-w-[640px]">
+                    <thead>
+                      <tr className="bg-slate-50 border-b border-slate-200 text-xs font-medium text-slate-500">
+                        <th className="py-2.5 px-4">Kamar</th>
+                        <th className="py-2.5 px-4">Penghuni</th>
+                        <th className="py-2.5 px-4">Giliran aktif</th>
+                        <th className="py-2.5 px-4">Status air</th>
+                        <th className="py-2.5 px-4">Siklus</th>
+                        <th className="py-2.5 px-4 text-right">Aksi</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-sm">
+                      {rooms.length === 0 ? (
+                        <tr>
+                          <td colSpan={6} className="py-10 text-center text-xs text-slate-400">Belum ada kamar terdaftar</td>
+                        </tr>
+                      ) : (
+                        rooms.map(r => {
+                          const active = getActiveMember(r);
+                          const isEmpty = r.waterStatus === 'empty';
+                          return (
+                            <tr key={r.id} className="hover:bg-slate-50 transition-colors">
+                              <td className="py-3 px-4 font-medium text-slate-900">{r.name}</td>
+                              <td className="py-3 px-4 text-slate-600 tabular-nums">{(r.memberUids || []).length} orang</td>
+                              <td className="py-3 px-4 text-slate-700">{active?.displayName || '-'}</td>
+                              <td className="py-3 px-4">
+                                {isEmpty ? <StatusDot color="rose" label="Habis" /> : <StatusDot color="emerald" label="Tersedia" />}
+                              </td>
+                              <td className="py-3 px-4 text-slate-600 tabular-nums">#{r.cycleCount || 0}</td>
+                              <td className="py-3 px-4 text-right">
+                                <div className="inline-flex items-center gap-2">
+                                  {isEmpty && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleMarkWaterAvailable(r)}
+                                      className="px-2.5 py-1 rounded-md border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 text-xs font-medium cursor-pointer"
+                                    >
+                                      Air ada
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    disabled={actionLoading || !active}
+                                    onClick={() => forceAdvanceTurn(r)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 text-xs font-medium disabled:opacity-40 cursor-pointer"
+                                  >
+                                    <FastForward className="w-3 h-3" />
+                                    Majukan
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
                 </div>
               </div>
             </div>
-            <button onClick={() => setModalMode(null)} className="w-full py-4 bg-slate-50 text-slate-400 rounded-xl font-black text-[10px] uppercase shadow-inner hover:bg-slate-100 transition-all">Selesai Mengatur</button>
+          )}
+
+          {/* ================= KAMAR ================= */}
+          {section === 'rooms' && (
+            <div className="bg-white border border-slate-200 rounded-xl overflow-x-clip">
+              <div className="p-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <GlassInput
+                  size="lg"
+                  start={<Search className="w-4 h-4" />}
+                  placeholder="Cari nama kamar..."
+                  value={searchQuery}
+                  onValueChange={(next) => setSearchQuery(next)}
+                  clearable
+                  clearLabel="Hapus pencarian"
+                  className="w-full max-w-sm"
+                />
+                <span className="text-xs text-slate-500 tabular-nums">{filteredRooms.length} kamar</span>
+              </div>
+
+              <div className="overflow-x-auto custom-scrollbar">
+                <table className="w-full text-left border-collapse min-w-[720px]">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-xs font-medium text-slate-500">
+                      <th className="py-2.5 px-4">
+                        <SortButton label="Kamar" active={roomSort.key === 'name'} dir={roomSort.dir} onClick={() => toggleSort(roomSort, 'name', setRoomSort)} />
+                      </th>
+                      <th className="py-2.5 px-4">
+                        <SortButton label="Penghuni" active={roomSort.key === 'members'} dir={roomSort.dir} onClick={() => toggleSort(roomSort, 'members', setRoomSort)} />
+                      </th>
+                      <th className="py-2.5 px-4">Giliran aktif</th>
+                      <th className="py-2.5 px-4">
+                        <SortButton label="Status air" active={roomSort.key === 'waterStatus'} dir={roomSort.dir} onClick={() => toggleSort(roomSort, 'waterStatus', setRoomSort)} />
+                      </th>
+                      <th className="py-2.5 px-4">
+                        <SortButton label="Siklus" active={roomSort.key === 'cycleCount'} dir={roomSort.dir} onClick={() => toggleSort(roomSort, 'cycleCount', setRoomSort)} />
+                      </th>
+                      <th className="py-2.5 px-4 text-right">Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-sm">
+                    {paginatedRooms.length === 0 ? (
+                      <tr><td colSpan={6} className="py-10 text-center text-xs text-slate-400">Tidak ada kamar ditemukan</td></tr>
+                    ) : (
+                      paginatedRooms.map(r => {
+                        const active = getActiveMember(r);
+                        const isEmpty = r.waterStatus === 'empty';
+                        return (
+                          <tr key={r.id} className="hover:bg-slate-50 transition-colors">
+                            <td className="py-3 px-4 font-medium text-slate-900">{r.name}</td>
+                            <td className="py-3 px-4 text-slate-600 tabular-nums">{(r.memberUids || []).length} orang</td>
+                            <td className="py-3 px-4 text-slate-700">{active?.displayName || '-'}</td>
+                            <td className="py-3 px-4">
+                              {isEmpty ? <StatusDot color="rose" label="Habis" /> : <StatusDot color="emerald" label="Tersedia" />}
+                            </td>
+                            <td className="py-3 px-4 text-slate-600 tabular-nums">#{r.cycleCount || 0}</td>
+                            <td className="py-3 px-4 text-right">
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => openRoomAction(r, 'room-detail')}
+                                  className="px-2.5 py-1 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 cursor-pointer"
+                                >
+                                  Detail
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openRoomAction(r, 'edit-room')}
+                                  className="px-2.5 py-1 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 cursor-pointer"
+                                >
+                                  Atur urutan
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label="Hapus kamar"
+                                  onClick={() => openRoomAction(r, 'delete-room')}
+                                  className="h-7 w-7 rounded-md border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-200 hover:text-rose-600 text-slate-500 flex items-center justify-center cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              <PaginationBar current={roomsPage} total={totalRoomPages} totalItems={filteredRooms.length} onChange={setRoomsPage} />
+            </div>
+          )}
+
+          {/* ================= PENGGUNA ================= */}
+          {section === 'users' && (
+            <div className="bg-white border border-slate-200 rounded-xl overflow-x-clip">
+              <div className="p-4 border-b border-slate-100 flex flex-col md:flex-row md:items-center gap-3">
+                <GlassInput
+                  size="lg"
+                  start={<Search className="w-4 h-4" />}
+                  placeholder="Cari nama atau email..."
+                  value={searchQuery}
+                  onValueChange={(next) => setSearchQuery(next)}
+                  clearable
+                  clearLabel="Hapus pencarian"
+                  className="w-full max-w-sm"
+                />
+                <div className="flex flex-wrap items-center gap-2">
+                  <AnimatedSelect
+                    label="Filter role"
+                    value={roleFilter}
+                    onChange={(val) => setRoleFilter((val || 'all') as 'all' | UserRole)}
+                    options={[
+                      { value: 'all', label: 'Semua role' },
+                      { value: 'student', label: 'Penghuni' },
+                      { value: 'tukang_galon', label: 'Kurir' },
+                      { value: 'admin', label: 'Admin' }
+                    ]}
+                    className="w-full sm:w-44"
+                  />
+                  <AnimatedSelect
+                    label="Filter status"
+                    value={statusFilter}
+                    onChange={(val) => setStatusFilter((val || 'all') as 'all' | 'aktif' | 'cuti')}
+                    options={[
+                      { value: 'all', label: 'Semua status' },
+                      { value: 'aktif', label: 'Aktif' },
+                      { value: 'cuti', label: 'Cuti' }
+                    ]}
+                    className="w-full sm:w-44"
+                  />
+                </div>
+              </div>
+
+              <div className="overflow-x-auto custom-scrollbar">
+                <table className="w-full text-left border-collapse min-w-[860px]">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-xs font-medium text-slate-500">
+                      <th className="py-2.5 px-4">
+                        <SortButton label="Pengguna" active={userSort.key === 'displayName'} dir={userSort.dir} onClick={() => toggleSort(userSort, 'displayName', setUserSort)} />
+                      </th>
+                      <th className="py-2.5 px-4">
+                        <SortButton label="Role" active={userSort.key === 'role'} dir={userSort.dir} onClick={() => toggleSort(userSort, 'role', setUserSort)} />
+                      </th>
+                      <th className="py-2.5 px-4">Kamar</th>
+                      <th className="py-2.5 px-4">Status</th>
+                      <th className="py-2.5 px-4">
+                        <SortButton label="Urutan" active={userSort.key === 'turnOrder'} dir={userSort.dir} onClick={() => toggleSort(userSort, 'turnOrder', setUserSort)} />
+                      </th>
+                      <th className="py-2.5 px-4">
+                        <SortButton label="Bypass" active={userSort.key === 'bypassQuota'} dir={userSort.dir} onClick={() => toggleSort(userSort, 'bypassQuota', setUserSort)} />
+                      </th>
+                      <th className="py-2.5 px-4">
+                        <SortButton label="Utang" active={userSort.key === 'bypassDebt'} dir={userSort.dir} onClick={() => toggleSort(userSort, 'bypassDebt', setUserSort)} />
+                      </th>
+                      <th className="py-2.5 px-4 text-right">Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-sm">
+                    {paginatedUsers.length === 0 ? (
+                      <tr><td colSpan={8} className="py-10 text-center text-xs text-slate-400">Tidak ada pengguna ditemukan</td></tr>
+                    ) : (
+                      paginatedUsers.map(u => (
+                        <tr key={u.uid} className="hover:bg-slate-50 transition-colors">
+                          <td className="py-3 px-4">
+                            <div className="flex items-center gap-2.5">
+                              <div className="h-8 w-8 rounded-full bg-slate-100 border border-slate-200 flex items-center justify-center text-xs font-semibold text-slate-600 overflow-hidden shrink-0">
+                                {u.photoUrl ? <img src={u.photoUrl} alt={u.displayName} className="w-full h-full object-cover" /> : u.displayName.charAt(0)}
+                              </div>
+                              <div className="min-w-0">
+                                <p className="font-medium text-slate-900 truncate">{u.displayName}</p>
+                                <p className="text-xs text-slate-500 truncate">{u.email}</p>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="py-3 px-4 text-xs text-slate-700 capitalize">{u.role.replace('_', ' ')}</td>
+                          <td className="py-3 px-4 text-slate-600">{rooms.find(r => r.id === u.roomId)?.name || '-'}</td>
+                          <td className="py-3 px-4">
+                            {u.status === 'cuti' ? <StatusDot color="amber" label="Cuti" /> : <StatusDot color="emerald" label="Aktif" />}
+                          </td>
+                          <td className="py-3 px-4 text-slate-600 tabular-nums">#{u.turnOrder || 0}</td>
+                          <td className="py-3 px-4 text-slate-600 tabular-nums">{u.bypassQuota ?? 0}/{u.maxBypassQuota ?? 3}</td>
+                          <td className="py-3 px-4 tabular-nums">
+                            <span className={(u.bypassDebt || 0) > 0 ? 'text-rose-600 font-medium' : 'text-slate-400'}>
+                              {u.bypassDebt || 0}
+                            </span>
+                          </td>
+                          <td className="py-3 px-4 text-right">
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => handleQuickToggleStatus(u)}
+                                className="px-2 py-1 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 cursor-pointer"
+                              >
+                                {u.status === 'cuti' ? 'Aktifkan' : 'Cuti'}
+                              </button>
+                              {(u.bypassDebt || 0) > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleQuickSettleDebt(u)}
+                                  className="px-2 py-1 rounded-md border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-xs font-medium text-emerald-700 cursor-pointer"
+                                >
+                                  -1
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                aria-label="Detail pengguna"
+                                onClick={() => openUserAction(u, 'user-detail')}
+                                className="h-7 w-7 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 flex items-center justify-center cursor-pointer"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                aria-label="Edit pengguna"
+                                onClick={() => openUserAction(u, 'edit')}
+                                className="h-7 w-7 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 flex items-center justify-center cursor-pointer"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                aria-label="Hapus pengguna"
+                                onClick={() => openUserAction(u, 'delete')}
+                                className="h-7 w-7 rounded-md border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-200 hover:text-rose-600 text-slate-500 flex items-center justify-center cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              <PaginationBar current={usersPage} total={totalUserPages} totalItems={filteredUsers.length} onChange={setUsersPage} />
+            </div>
+          )}
+
+          {/* ================= PESANAN KURIR ================= */}
+          {section === 'deliveries' && (
+            <div className="bg-white border border-slate-200 rounded-xl overflow-x-clip">
+              <div className="p-4 border-b border-slate-100 flex flex-col md:flex-row md:items-center gap-3">
+                <GlassInput
+                  size="lg"
+                  start={<Search className="w-4 h-4" />}
+                  placeholder="Cari kamar, pemesan, atau kurir..."
+                  value={searchQuery}
+                  onValueChange={(next) => setSearchQuery(next)}
+                  clearable
+                  clearLabel="Hapus pencarian"
+                  className="w-full max-w-sm"
+                />
+                <div className="flex flex-wrap items-center gap-2">
+                  <AnimatedSelect
+                    label="Filter kamar"
+                    value={roomFilter}
+                    onChange={(val) => setRoomFilter(val || 'all')}
+                    options={[{ value: 'all', label: 'Semua kamar' }, ...rooms.map(r => ({ value: r.id, label: r.name }))]}
+                    search="Cari kamar..."
+                    empty="Kamar tidak ditemukan"
+                    className="w-full sm:w-48"
+                  />
+                  <AnimatedSelect
+                    label="Filter status pesanan"
+                    value={orderStatusFilter}
+                    onChange={(val) => setOrderStatusFilter((val || 'all') as typeof orderStatusFilter)}
+                    options={[
+                      { value: 'all', label: 'Semua status' },
+                      { value: 'pending', label: 'Menunggu' },
+                      { value: 'processing', label: 'Diantar' },
+                      { value: 'delivered', label: 'Sampai' },
+                      { value: 'completed', label: 'Selesai' },
+                      { value: 'cancelled', label: 'Batal' }
+                    ]}
+                    className="w-full sm:w-44"
+                  />
+                </div>
+              </div>
+
+              <div className="overflow-x-auto custom-scrollbar">
+                <table className="w-full text-left border-collapse min-w-[820px]">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-xs font-medium text-slate-500">
+                      <th className="py-2.5 px-4">
+                        <SortButton label="Waktu" active={deliverySort.key === 'timestamp'} dir={deliverySort.dir} onClick={() => toggleSort(deliverySort, 'timestamp', setDeliverySort)} />
+                      </th>
+                      <th className="py-2.5 px-4">
+                        <SortButton label="Kamar" active={deliverySort.key === 'roomName'} dir={deliverySort.dir} onClick={() => toggleSort(deliverySort, 'roomName', setDeliverySort)} />
+                      </th>
+                      <th className="py-2.5 px-4">Pemesan</th>
+                      <th className="py-2.5 px-4">Kurir</th>
+                      <th className="py-2.5 px-4">
+                        <SortButton label="Biaya" active={deliverySort.key === 'cost'} dir={deliverySort.dir} onClick={() => toggleSort(deliverySort, 'cost', setDeliverySort)} />
+                      </th>
+                      <th className="py-2.5 px-4">
+                        <SortButton label="Status" active={deliverySort.key === 'status'} dir={deliverySort.dir} onClick={() => toggleSort(deliverySort, 'status', setDeliverySort)} />
+                      </th>
+                      <th className="py-2.5 px-4">Bukti</th>
+                      <th className="py-2.5 px-4 text-right">Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-sm">
+                    {paginatedDeliveries.length === 0 ? (
+                      <tr><td colSpan={8} className="py-10 text-center text-xs text-slate-400">Tidak ada pesanan kurir</td></tr>
+                    ) : (
+                      paginatedDeliveries.map(o => (
+                        <tr key={o.id} className="hover:bg-slate-50 transition-colors">
+                          <td className="py-3 px-4 text-xs text-slate-500 whitespace-nowrap tabular-nums">{formatDate(o.timestamp)}</td>
+                          <td className="py-3 px-4 font-medium text-slate-900">{o.roomName}</td>
+                          <td className="py-3 px-4 text-slate-700">{o.buyerName}</td>
+                          <td className="py-3 px-4 text-slate-600">{o.tukangGalonName || 'Siapa saja'}</td>
+                          <td className="py-3 px-4 text-slate-900 font-medium tabular-nums whitespace-nowrap">Rp {(o.cost || 0).toLocaleString()}</td>
+                          <td className="py-3 px-4">{deliveryDot(o.status)}</td>
+                          <td className="py-3 px-4">
+                            <div className="inline-flex items-center gap-1.5">
+                              {o.photoUrls && o.photoUrls.length > 0 && (
+                                <button type="button" onClick={() => openProofPreview(o.photoUrls)} className="px-2 py-0.5 rounded border border-slate-200 text-xs text-slate-600 hover:bg-slate-50 cursor-pointer">
+                                  Beli
+                                </button>
+                              )}
+                              {o.deliveryProofUrls && o.deliveryProofUrls.length > 0 && (
+                                <button type="button" onClick={() => openProofPreview(o.deliveryProofUrls)} className="px-2 py-0.5 rounded border border-emerald-200 bg-emerald-50 text-xs text-emerald-700 hover:bg-emerald-100 cursor-pointer">
+                                  Kurir
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                          <td className="py-3 px-4 text-right">
+                            {['pending', 'processing', 'delivered'].includes(o.status) && (
+                              <div className="inline-flex items-center gap-1.5">
+                                <button type="button" onClick={() => handleAdminForceCompleteOrder(o)} className="px-2.5 py-1 rounded-md border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-xs font-medium text-emerald-700 cursor-pointer">
+                                  Selesaikan
+                                </button>
+                                <button type="button" onClick={() => handleAdminCancelOrder(o)} className="px-2.5 py-1 rounded-md border border-rose-200 bg-rose-50 hover:bg-rose-100 text-xs font-medium text-rose-700 cursor-pointer">
+                                  Batal
+                                </button>
+                              </div>
+                            )}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              <PaginationBar current={ordersPage} total={totalOrderPages} totalItems={filteredDeliveries.length} onChange={setOrdersPage} />
+            </div>
+          )}
+
+          {/* ================= RIWAYAT PEMBELIAN ================= */}
+          {section === 'purchases' && (
+            <div className="bg-white border border-slate-200 rounded-xl overflow-x-clip">
+              <div className="p-4 border-b border-slate-100 flex flex-col md:flex-row md:items-center gap-3">
+                <GlassInput
+                  size="lg"
+                  start={<Search className="w-4 h-4" />}
+                  placeholder="Cari kamar, pembeli, atau catatan..."
+                  value={searchQuery}
+                  onValueChange={(next) => setSearchQuery(next)}
+                  clearable
+                  clearLabel="Hapus pencarian"
+                  className="w-full max-w-sm"
+                />
+                <AnimatedSelect
+                  label="Filter kamar"
+                  value={roomFilter}
+                  onChange={(val) => setRoomFilter(val || 'all')}
+                  options={[{ value: 'all', label: 'Semua kamar' }, ...rooms.map(r => ({ value: r.id, label: r.name }))]}
+                  search="Cari kamar..."
+                  empty="Kamar tidak ditemukan"
+                  className="w-full sm:w-48"
+                />
+              </div>
+
+              <div className="overflow-x-auto custom-scrollbar">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-xs font-medium text-slate-500">
+                      <th className="py-2.5 px-4">
+                        <SortButton label="Waktu" active={purchaseSort.key === 'timestamp'} dir={purchaseSort.dir} onClick={() => toggleSort(purchaseSort, 'timestamp', setPurchaseSort)} />
+                      </th>
+                      <th className="py-2.5 px-4">
+                        <SortButton label="Kamar" active={purchaseSort.key === 'roomName'} dir={purchaseSort.dir} onClick={() => toggleSort(purchaseSort, 'roomName', setPurchaseSort)} />
+                      </th>
+                      <th className="py-2.5 px-4">
+                        <SortButton label="Pembeli" active={purchaseSort.key === 'buyerName'} dir={purchaseSort.dir} onClick={() => toggleSort(purchaseSort, 'buyerName', setPurchaseSort)} />
+                      </th>
+                      <th className="py-2.5 px-4">Sumber & jenis</th>
+                      <th className="py-2.5 px-4">
+                        <SortButton label="Biaya" active={purchaseSort.key === 'cost'} dir={purchaseSort.dir} onClick={() => toggleSort(purchaseSort, 'cost', setPurchaseSort)} />
+                      </th>
+                      <th className="py-2.5 px-4">Bukti</th>
+                      <th className="py-2.5 px-4 text-right">Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-sm">
+                    {paginatedPurchases.length === 0 ? (
+                      <tr><td colSpan={7} className="py-10 text-center text-xs text-slate-400">Tidak ada riwayat pembelian</td></tr>
+                    ) : (
+                      paginatedPurchases.map(p => (
+                        <tr key={p.id} className="hover:bg-slate-50 transition-colors">
+                          <td className="py-3 px-4 text-xs text-slate-500 whitespace-nowrap tabular-nums">{formatDate(p.timestamp)}</td>
+                          <td className="py-3 px-4 font-medium text-slate-900">{p.roomName}</td>
+                          <td className="py-3 px-4">
+                            <span className="text-slate-800">{p.buyerName}</span>
+                            {p.isDebtPayment && (
+                              <span className="ml-2 text-[11px] font-medium text-rose-600">Pelunasan</span>
+                            )}
+                          </td>
+                          <td className="py-3 px-4 text-xs text-slate-600">
+                            <div>{p.paymentMethod === 'kas' ? 'Kas kamar' : 'Pribadi'} &middot; {p.gallonType || 'isi_ulang'}</div>
+                            {p.description && <div className="text-[11px] text-slate-400 mt-0.5 max-w-[200px] truncate">{p.description}</div>}
+                          </td>
+                          <td className="py-3 px-4 font-medium text-slate-900 tabular-nums whitespace-nowrap">
+                            Rp {(p.cost || 0).toLocaleString()}
+                          </td>
+                          <td className="py-3 px-4">
+                            {(p.photoUrls && p.photoUrls.length > 0) || (p.deliveryProofUrls && p.deliveryProofUrls.length > 0) ? (
+                              <div className="inline-flex items-center gap-1.5">
+                                {p.photoUrls && p.photoUrls.length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openProofPreview(p.photoUrls)}
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 cursor-pointer whitespace-nowrap"
+                                  >
+                                    <ImageIcon className="w-3.5 h-3.5 text-slate-500" />
+                                    <span>Bukti{p.photoUrls.length > 1 ? ` (${p.photoUrls.length})` : ''}</span>
+                                  </button>
+                                )}
+                                {p.deliveryProofUrls && p.deliveryProofUrls.length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openProofPreview(p.deliveryProofUrls)}
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-xs font-medium text-emerald-700 cursor-pointer whitespace-nowrap"
+                                  >
+                                    <span>Kurir</span>
+                                  </button>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="text-xs text-slate-400">-</span>
+                            )}
+                          </td>
+                          <td className="py-3 px-4 text-right">
+                            <button
+                              type="button"
+                              aria-label="Hapus transaksi"
+                              onClick={() => handleDeletePurchase(p)}
+                              className="inline-flex h-7 w-7 rounded-md border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-200 hover:text-rose-600 text-slate-500 items-center justify-center cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              <PaginationBar current={purchasesPage} total={totalPurchasePages} totalItems={filteredPurchases.length} onChange={setPurchasesPage} />
+            </div>
+          )}
+
+          {/* ================= PENGATURAN ================= */}
+          {section === 'settings' && (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 max-w-4xl">
+              <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+                <div>
+                  <h2 className="text-sm font-semibold text-slate-900">Logo aplikasi</h2>
+                  <p className="text-xs text-slate-500 mt-0.5">Tampil pada sidebar, header, dan halaman login</p>
+                </div>
+                <div className="flex items-center gap-5">
+                  <div className="h-24 w-24 rounded-xl border border-dashed border-slate-300 bg-slate-50 flex items-center justify-center overflow-hidden relative shrink-0">
+                    {settings?.logoUrl ? (
+                      <img src={settings.logoUrl} alt="Logo" className="w-full h-full object-contain p-2" />
+                    ) : (
+                      <Droplets className="w-7 h-7 text-slate-400" />
+                    )}
+                    {uploadingLogo && (
+                      <div className="absolute inset-0 bg-white/80 flex items-center justify-center">
+                        <div className="w-5 h-5 border-2 border-slate-200 border-t-blue-600 rounded-full animate-spin" />
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="cursor-pointer">
+                      <input type="file" className="hidden" accept="image/png,image/jpeg" onChange={handleLogoUpload} disabled={uploadingLogo} />
+                      <span className="inline-flex h-9 items-center justify-center rounded-lg bg-blue-600 hover:bg-blue-700 px-4 text-xs font-medium text-white transition-colors">
+                        Upload logo
+                      </span>
+                    </label>
+                    {settings?.logoUrl && (
+                      <button
+                        type="button"
+                        onClick={handleResetLogo}
+                        className="h-9 px-4 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50 cursor-pointer"
+                      >
+                        Reset
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-4">
+                <div className="bg-white border border-slate-200 rounded-xl p-6 flex items-center justify-between gap-4">
+                  <div>
+                    <h2 className="text-sm font-semibold text-slate-900">Notifikasi WhatsApp</h2>
+                    <p className="text-xs text-slate-500 mt-0.5">Kirim pesan otomatis saat ganti giliran dan pesanan baru</p>
+                  </div>
+                  <Switch
+                    checked={!!settings?.isWANotificationsEnabled}
+                    onChange={toggleWANotifications}
+                    label={settings?.isWANotificationsEnabled ? 'Aktif' : 'Mati'}
+                    disabled={actionLoading}
+                    size="sm"
+                  />
+                </div>
+
+                <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+                  <div>
+                    <h2 className="text-sm font-semibold text-slate-900">Pemeliharaan massal</h2>
+                    <p className="text-xs text-slate-500 mt-0.5">Terapkan perubahan ke seluruh siswa atau kamar sekaligus</p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <GlassActionButton
+                      size="md"
+                      material="tinted"
+                      className="bg-blue-600 text-white"
+                      pendingLabel="Mereset..."
+                      successLabel="Selesai"
+                      onAction={handleBulkResetBypassQuota}
+                    >
+                      Reset kuota bypass
+                    </GlassActionButton>
+                    <GlassActionButton
+                      size="md"
+                      material="tinted"
+                      className="bg-emerald-600 text-white"
+                      pendingLabel="Mereset..."
+                      successLabel="Selesai"
+                      onAction={handleBulkResetWaterStatus}
+                    >
+                      Reset status air
+                    </GlassActionButton>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ================= PROFIL AKUN ================= */}
+          {section === 'profile' && (
+            <Profile user={user} onUpdate={(updated) => onUpdateUser?.(updated)} embedded />
+          )}
+        </main>
+      </div>
+
+      {/* ================= MODALS ================= */}
+      <Modal isOpen={modalMode === 'room-detail'} onClose={() => setModalMode(null)} title={`Detail kamar: ${selectedRoom?.name}`} maxWidth="max-w-3xl">
+        {selectedRoom && (
+          <div className="space-y-5">
+            {getActiveMember(selectedRoom) && (
+              <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 flex items-center justify-between">
+                <div>
+                  <p className="text-xs text-blue-700 font-medium">Penanggung jawab aktif</p>
+                  <p className="text-base font-semibold text-slate-900">{getActiveMember(selectedRoom)?.displayName}</p>
+                </div>
+                <StatusDot color="blue" label="Sedang giliran" />
+              </div>
+            )}
+
+            <div className="flex gap-1 border-b border-slate-200">
+              {(['members', 'history'] as const).map(tab => (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => setRoomModalTab(tab)}
+                  className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors cursor-pointer ${
+                    roomModalTab === tab ? 'border-blue-600 text-blue-600' : 'border-transparent text-slate-500 hover:text-slate-900'
+                  }`}
+                >
+                  {tab === 'members' ? 'Penghuni' : 'Transaksi'}
+                </button>
+              ))}
+            </div>
+
+            {roomModalTab === 'members' ? (
+              <div className="border border-slate-200 rounded-xl overflow-hidden">
+                <table className="w-full text-left border-collapse text-sm">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-xs font-medium text-slate-500">
+                      <th className="py-2 px-4">Nama</th>
+                      <th className="py-2 px-4">Urutan</th>
+                      <th className="py-2 px-4">Bypass</th>
+                      <th className="py-2 px-4 text-right">Pembelian</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {sortRoomMembers(users.filter(u => u.roomId === selectedRoom.id)).map(m => (
+                      <tr key={m.uid}>
+                        <td className="py-2.5 px-4 font-medium text-slate-900">{m.displayName}</td>
+                        <td className="py-2.5 px-4 text-slate-600 tabular-nums">#{m.turnOrder || 0}</td>
+                        <td className="py-2.5 px-4 text-slate-600 tabular-nums">{m.bypassQuota ?? 0}/{m.maxBypassQuota ?? 3}</td>
+                        <td className="py-2.5 px-4 text-right text-slate-900 font-medium tabular-nums">
+                          {purchases.filter(p => p.buyerUid === m.uid && p.roomId === selectedRoom.id).length} galon
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="border border-slate-200 rounded-xl overflow-x-auto custom-scrollbar">
+                <table className="w-full text-left border-collapse text-sm">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-xs font-medium text-slate-500">
+                      <th className="py-2 px-4">Waktu</th>
+                      <th className="py-2 px-4">Pembeli</th>
+                      <th className="py-2 px-4">Sumber & jenis</th>
+                      <th className="py-2 px-4 text-right">Biaya</th>
+                      <th className="py-2 px-4 text-right">Bukti</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {purchases.filter(p => p.roomId === selectedRoom.id).length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="py-8 text-center text-xs text-slate-400">Belum ada transaksi di kamar ini</td>
+                      </tr>
+                    ) : (
+                      purchases.filter(p => p.roomId === selectedRoom.id).map(p => (
+                        <tr key={p.id}>
+                          <td className="py-2.5 px-4 text-xs text-slate-500 whitespace-nowrap tabular-nums">{formatDate(p.timestamp)}</td>
+                          <td className="py-2.5 px-4 font-medium text-slate-900">
+                            <span>{p.buyerName}</span>
+                            {p.isDebtPayment && <span className="ml-2 text-[11px] font-medium text-rose-600">Pelunasan</span>}
+                          </td>
+                          <td className="py-2.5 px-4 text-xs text-slate-600">
+                            <div>{p.paymentMethod === 'kas' ? 'Kas kamar' : 'Pribadi'} &middot; {p.gallonType || 'isi_ulang'}</div>
+                            {p.description && <div className="text-[11px] text-slate-400 mt-0.5 max-w-[180px] truncate">{p.description}</div>}
+                          </td>
+                          <td className="py-2.5 px-4 text-right font-medium text-slate-900 tabular-nums whitespace-nowrap">Rp {(p.cost || 0).toLocaleString()}</td>
+                          <td className="py-2.5 px-4 text-right">
+                            {(p.photoUrls && p.photoUrls.length > 0) || (p.deliveryProofUrls && p.deliveryProofUrls.length > 0) ? (
+                              <div className="inline-flex items-center gap-1.5">
+                                {p.photoUrls && p.photoUrls.length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openProofPreview(p.photoUrls)}
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 cursor-pointer whitespace-nowrap"
+                                  >
+                                    <ImageIcon className="w-3.5 h-3.5 text-slate-500" />
+                                    <span>Bukti{p.photoUrls.length > 1 ? ` (${p.photoUrls.length})` : ''}</span>
+                                  </button>
+                                )}
+                                {p.deliveryProofUrls && p.deliveryProofUrls.length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openProofPreview(p.deliveryProofUrls)}
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-xs font-medium text-emerald-700 cursor-pointer whitespace-nowrap"
+                                  >
+                                    <span>Kurir</span>
+                                  </button>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="text-xs text-slate-400">-</span>
+                            )}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         )}
       </Modal>
 
-      <Modal isOpen={modalMode === 'delete-room'} onClose={() => setModalMode(null)} title="Hapus Kamar"><div className="text-center space-y-6"><div className="p-8 bg-red-50 rounded-[2.5rem] border border-red-100"><svg className="w-16 h-16 text-red-500 mx-auto mb-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 17c-.77 1.333.192 3 1.732 3z" /></svg><p className="text-sm font-bold text-red-900 leading-relaxed">Hapus kamar <span className="font-black underline">{selectedRoom?.name}</span>?</p></div><div className="flex flex-col gap-3"><button onClick={handleDeleteRoom} disabled={actionLoading} className="w-full py-4 bg-red-600 text-white rounded-2xl text-[10px] font-black uppercase tracking-widest shadow-lg shadow-red-200">YA, HAPUS SEKARANG</button><button onClick={() => setModalMode(null)} className="w-full py-4 bg-slate-50 text-slate-400 rounded-2xl text-[10px] font-black uppercase tracking-widest">BATALKAN</button></div></div></Modal>
+      <Modal isOpen={modalMode === 'edit-room'} onClose={() => setModalMode(null)} title="Atur kamar dan urutan giliran" maxWidth="max-w-4xl">
+        {selectedRoom && (() => {
+          const roomMembers = sortRoomMembers(users.filter(u => u.roomId === selectedRoom.id));
+          const safeIdx = roomMembers.length > 0
+            ? (((selectedRoom.currentTurnIndex || 0) % roomMembers.length) + roomMembers.length) % roomMembers.length
+            : 0;
+          return (
+            <div className="space-y-6">
+              <form onSubmit={handleUpdateRoom} className="flex flex-col sm:flex-row gap-3 items-end">
+                <div className="flex-1 w-full">
+                  <label className={labelClass}>Nama kamar</label>
+                  <input type="text" value={roomFormData.name} onChange={e => setRoomFormData({ name: e.target.value })} className="panel-input" required />
+                </div>
+                <GlassButton type="submit" size="md" material="tinted" disabled={actionLoading} className="bg-blue-600 text-white">
+                  Simpan nama
+                </GlassButton>
+              </form>
 
-      <Modal isOpen={modalMode === 'create-user'} onClose={() => setModalMode(null)} title="Registrasi Pengguna Baru" maxWidth="max-w-4xl">
-        <form onSubmit={handleCreateUser} className="space-y-8 text-slate-900">
-          <div className="bg-blue-50/50 p-6 rounded-[2rem] border border-blue-100/50">
-            <h5 className="text-[10px] font-black text-blue-600 uppercase tracking-widest mb-4 flex items-center gap-2">
-              <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" /></svg>
-              Identitas Akun Baru
-            </h5>
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 pt-5 border-t border-slate-100">
+                <div className="space-y-3">
+                  <h5 className="text-xs font-semibold text-slate-700">Penghuni aktif (urutan giliran)</h5>
+                  <div className="border border-slate-200 rounded-xl divide-y divide-slate-100 max-h-80 overflow-y-auto custom-scrollbar">
+                    {roomMembers.length === 0 ? (
+                      <p className="text-xs text-slate-400 py-8 text-center">Kamar sedang kosong</p>
+                    ) : (
+                      roomMembers.map((m, idx) => {
+                        const isActive = idx === safeIdx;
+                        return (
+                          <div key={m.uid} className={`p-3 flex items-center justify-between gap-2 ${isActive ? 'bg-blue-50/70' : 'bg-white'}`}>
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <span className="h-6 w-6 rounded-md bg-slate-100 text-xs font-semibold text-slate-700 flex items-center justify-center shrink-0 tabular-nums">
+                                {idx + 1}
+                              </span>
+                              <div className="min-w-0">
+                                <p className="text-sm font-medium text-slate-900 truncate">{m.displayName}</p>
+                                <p className="text-[11px] text-slate-500">Order #{m.turnOrder || 0}{isActive ? ' · Giliran aktif' : ''}</p>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                aria-label="Naikkan urutan"
+                                disabled={idx === 0 || actionLoading}
+                                onClick={() => handleReorderMember(roomMembers, idx, 'up')}
+                                className="h-7 w-7 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 flex items-center justify-center disabled:opacity-30 cursor-pointer"
+                              >
+                                <ArrowUp className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                aria-label="Turunkan urutan"
+                                disabled={idx === roomMembers.length - 1 || actionLoading}
+                                onClick={() => handleReorderMember(roomMembers, idx, 'down')}
+                                className="h-7 w-7 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 flex items-center justify-center disabled:opacity-30 cursor-pointer"
+                              >
+                                <ArrowDown className="w-3.5 h-3.5" />
+                              </button>
+                              {!isActive && (
+                                <button
+                                  type="button"
+                                  disabled={actionLoading}
+                                  onClick={() => handleSetTurnIndex(idx, m.displayName)}
+                                  className="px-2 h-7 rounded-md border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-medium cursor-pointer"
+                                >
+                                  Set
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                aria-label="Keluarkan dari kamar"
+                                disabled={actionLoading}
+                                onClick={() => toggleRoomMember(m.uid, 'remove')}
+                                className="h-7 w-7 rounded-md border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-200 hover:text-rose-600 text-slate-500 flex items-center justify-center cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+
+                <div className="space-y-3">
+                  <h5 className="text-xs font-semibold text-slate-700">Siswa tanpa kamar</h5>
+                  <div className="border border-slate-200 rounded-xl divide-y divide-slate-100 max-h-80 overflow-y-auto custom-scrollbar">
+                    {users.filter(u => u.role === 'student' && !u.roomId).length === 0 ? (
+                      <p className="text-xs text-slate-400 py-8 text-center">Semua siswa sudah memiliki kamar</p>
+                    ) : (
+                      users.filter(u => u.role === 'student' && !u.roomId).map(u => (
+                        <div key={u.uid} className="p-3 flex items-center justify-between gap-2 bg-white">
+                          <span className="text-sm font-medium text-slate-900 truncate">{u.displayName}</span>
+                          <button
+                            type="button"
+                            disabled={actionLoading}
+                            onClick={() => toggleRoomMember(u.uid, 'add')}
+                            className="px-3 py-1 rounded-md border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-medium cursor-pointer"
+                          >
+                            Tambah
+                          </button>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+      </Modal>
+
+      <Modal isOpen={modalMode === 'delete-room'} onClose={() => setModalMode(null)} title="Hapus kamar">
+        <div className="space-y-5">
+          <p className="text-sm text-slate-600">
+            Hapus kamar <strong className="text-slate-900">{selectedRoom?.name}</strong>? Semua penghuni di kamar ini akan dilepas penempatannya.
+          </p>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setModalMode(null)} className="px-4 py-2 rounded-lg border border-slate-200 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer">
+              Batal
+            </button>
+            <GlassButton size="md" material="tinted" disabled={actionLoading} className="bg-rose-600 text-white" onClick={handleDeleteRoom}>
+              Hapus kamar
+            </GlassButton>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal isOpen={modalMode === 'create-room'} onClose={() => setModalMode(null)} title="Buat kamar baru">
+        <form onSubmit={handleCreateRoom} className="space-y-4">
+          <div>
+            <label className={labelClass}>Nama kamar</label>
+            <input type="text" value={roomFormData.name} onChange={e => setRoomFormData({ name: e.target.value })} className="panel-input" placeholder="Contoh: Kamar A-1" required />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setModalMode(null)} className="px-4 py-2 rounded-lg border border-slate-200 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer">
+              Batal
+            </button>
+            <GlassButton type="submit" size="md" material="tinted" disabled={actionLoading} className="bg-blue-600 text-white">
+              Buat kamar
+            </GlassButton>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal isOpen={modalMode === 'create-user'} onClose={() => setModalMode(null)} title="Tambah pengguna baru" maxWidth="max-w-2xl">
+        <form onSubmit={handleCreateUser} className="space-y-5">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div><label className={labelClass}>Nama lengkap</label><input type="text" required value={userFormData.displayName} onChange={e => setUserFormData({ ...userFormData, displayName: e.target.value })} className="panel-input" placeholder="Budi Santoso" /></div>
+            <div><label className={labelClass}>WhatsApp</label><input type="tel" required value={userFormData.phoneNumber} onChange={e => setUserFormData({ ...userFormData, phoneNumber: e.target.value })} className="panel-input" placeholder="0812..." /></div>
+            <div><label className={labelClass}>Email</label><input type="email" required value={userFormData.email} onChange={e => setUserFormData({ ...userFormData, email: e.target.value })} className="panel-input" /></div>
+            <div><label className={labelClass}>Kata sandi</label><input type="password" required value={userFormData.password} onChange={e => setUserFormData({ ...userFormData, password: e.target.value })} className="panel-input" /></div>
+            <div>
+              <label className={labelClass}>Role</label>
+              <AnimatedSelect
+                label="Role"
+                value={userFormData.role}
+                onChange={(val) => setUserFormData({ ...userFormData, role: val as UserRole })}
+                options={[
+                  { value: 'student', label: 'Penghuni (student)' },
+                  { value: 'tukang_galon', label: 'Kurir (tukang_galon)' },
+                  { value: 'admin', label: 'Administrator' }
+                ]}
+              />
+            </div>
+            <div>
+              <label className={labelClass}>Kamar</label>
+              <AnimatedSelect
+                label="Kamar"
+                value={userFormData.roomId || ''}
+                onChange={(val) => setUserFormData({ ...userFormData, roomId: val })}
+                options={[{ value: '', label: 'Belum ada kamar' }, ...rooms.map(r => ({ value: r.id, label: r.name }))]}
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-3 pt-4 border-t border-slate-100">
+            <div><label className={labelClass}>Urutan</label><input type="number" value={userFormData.turnOrder} onChange={e => setUserFormData({ ...userFormData, turnOrder: Number(e.target.value) })} className="panel-input" /></div>
+            <div><label className={labelClass}>Kuota</label><input type="number" value={userFormData.bypassQuota} onChange={e => setUserFormData({ ...userFormData, bypassQuota: Number(e.target.value) })} className="panel-input" /></div>
+            <div><label className={labelClass}>Max kuota</label><input type="number" value={userFormData.maxBypassQuota} onChange={e => setUserFormData({ ...userFormData, maxBypassQuota: Number(e.target.value) })} className="panel-input" /></div>
+            <div><label className={labelClass}>Skip point</label><input type="number" value={userFormData.skipCredits} onChange={e => setUserFormData({ ...userFormData, skipCredits: Number(e.target.value) })} className="panel-input" /></div>
+            <div><label className={labelClass}>Utang</label><input type="number" value={userFormData.bypassDebt} onChange={e => setUserFormData({ ...userFormData, bypassDebt: Number(e.target.value) })} className="panel-input" /></div>
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setModalMode(null)} className="px-4 py-2 rounded-lg border border-slate-200 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer">Batal</button>
+            <GlassButton type="submit" size="md" material="tinted" disabled={actionLoading} className="bg-blue-600 text-white">
+              Simpan pengguna
+            </GlassButton>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal isOpen={modalMode === 'edit'} onClose={() => setModalMode(null)} title="Edit data pengguna" maxWidth="max-w-2xl">
+        {selectedUser && (
+          <form onSubmit={handleUpdateUser} className="space-y-5">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div><label className={labelClass}>Nama Lengkap</label><input type="text" required value={userFormData.displayName} onChange={e => setUserFormData({ ...userFormData, displayName: e.target.value })} className={inputClass} placeholder="John Doe" /></div>
-              <div><label className={labelClass}>WhatsApp</label><input type="tel" required value={userFormData.phoneNumber} onChange={e => setUserFormData({ ...userFormData, phoneNumber: e.target.value })} className={inputClass} placeholder="0812..." /></div>
-              <div><label className={labelClass}>Email Address</label><input type="email" required value={userFormData.email} onChange={e => setUserFormData({ ...userFormData, email: e.target.value })} className={inputClass} /></div>
-              <div><label className={labelClass}>Kata Sandi</label><input type="password" required value={userFormData.password} onChange={e => setUserFormData({ ...userFormData, password: e.target.value })} className={inputClass} /></div>
+              <div><label className={labelClass}>Nama lengkap</label><input type="text" value={userFormData.displayName} onChange={e => setUserFormData({ ...userFormData, displayName: e.target.value })} className="panel-input" /></div>
+              <div><label className={labelClass}>WhatsApp</label><input type="tel" value={userFormData.phoneNumber} onChange={e => setUserFormData({ ...userFormData, phoneNumber: e.target.value })} className="panel-input" /></div>
               <div>
-                <label className={labelClass}>Role Sistem</label>
+                <label className={labelClass}>Role</label>
                 <AnimatedSelect
+                  label="Role"
                   value={userFormData.role}
                   onChange={(val) => setUserFormData({ ...userFormData, role: val as UserRole })}
                   options={[
-                    { value: 'student', label: 'Siswa (Penghuni)' },
-                    { value: 'tukang_galon', label: 'Tukang Galon (Kurir)' },
+                    { value: 'student', label: 'Penghuni (student)' },
+                    { value: 'tukang_galon', label: 'Kurir (tukang_galon)' },
                     { value: 'admin', label: 'Administrator' }
                   ]}
-                  placeholder="Pilih Role..."
                 />
               </div>
               <div>
-                <label className={labelClass}>Penempatan Kamar</label>
+                <label className={labelClass}>Kamar</label>
                 <AnimatedSelect
+                  label="Kamar"
                   value={userFormData.roomId || ''}
                   onChange={(val) => setUserFormData({ ...userFormData, roomId: val })}
-                  options={[
-                    { value: '', label: 'Belum Ada Kamar' },
-                    ...rooms.map(r => ({ value: r.id, label: r.name }))
-                  ]}
-                  placeholder="Pilih Kamar..."
+                  options={[{ value: '', label: 'Belum ada kamar' }, ...rooms.map(r => ({ value: r.id, label: r.name }))]}
                 />
               </div>
+              <div className="md:col-span-2">
+                <label className={labelClass}>Email</label>
+                <input type="text" value={userFormData.email} disabled className="panel-input bg-slate-50 text-slate-400 cursor-not-allowed" />
+              </div>
             </div>
-          </div>
 
-          <div className="bg-slate-50 p-6 rounded-[2rem] border border-slate-200/60">
-            <h5 className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-4 flex items-center gap-2">
-              <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" /></svg>
-              Pengaturan Awal Antrean & Metrik
-            </h5>
-            <div className="grid grid-cols-2 md:grid-cols-6 gap-4">
-              <div><label className={labelClass}>Urutan Turn</label><input type="number" value={userFormData.turnOrder} onChange={e => setUserFormData({ ...userFormData, turnOrder: Number(e.target.value) })} className={inputClass} /></div>
-              <div><label className={labelClass}>Quota Awal</label><input type="number" value={userFormData.bypassQuota} onChange={e => setUserFormData({ ...userFormData, bypassQuota: Number(e.target.value) })} className={inputClass} /></div>
-              <div><label className={labelClass}>Max Quota</label><input type="number" value={userFormData.maxBypassQuota} onChange={e => setUserFormData({ ...userFormData, maxBypassQuota: Number(e.target.value) })} className={inputClass} /></div>
-              <div><label className={labelClass}>Skip Point</label><input type="number" value={userFormData.skipCredits} onChange={e => setUserFormData({ ...userFormData, skipCredits: Number(e.target.value) })} className={inputClass} /></div>
-              <div><label className={labelClass}>Debt Galon</label><input type="number" value={userFormData.bypassDebt} onChange={e => setUserFormData({ ...userFormData, bypassDebt: Number(e.target.value) })} className={inputClass} /></div>
-              <div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-7 gap-3 pt-4 border-t border-slate-100">
+              <div><label className={labelClass}>Urutan</label><input type="number" value={userFormData.turnOrder} onChange={e => setUserFormData({ ...userFormData, turnOrder: Number(e.target.value) })} className="panel-input" /></div>
+              <div><label className={labelClass}>Kuota</label><input type="number" value={userFormData.bypassQuota} onChange={e => setUserFormData({ ...userFormData, bypassQuota: Number(e.target.value) })} className="panel-input" /></div>
+              <div><label className={labelClass}>Max</label><input type="number" value={userFormData.maxBypassQuota} onChange={e => setUserFormData({ ...userFormData, maxBypassQuota: Number(e.target.value) })} className="panel-input" /></div>
+              <div><label className={labelClass}>Skip</label><input type="number" value={userFormData.skipCredits} onChange={e => setUserFormData({ ...userFormData, skipCredits: Number(e.target.value) })} className="panel-input" /></div>
+              <div><label className={labelClass}>Utang</label><input type="number" value={userFormData.bypassDebt} onChange={e => setUserFormData({ ...userFormData, bypassDebt: Number(e.target.value) })} className="panel-input" /></div>
+              <div className="col-span-2 sm:col-span-1 md:col-span-2">
                 <label className={labelClass}>Status</label>
                 <AnimatedSelect
+                  label="Status"
                   value={userFormData.status}
-                  onChange={(val) => setUserFormData({ ...userFormData, status: val as 'aktif' | 'cuti' })}
+                  onChange={(val) => setUserFormData({ ...userFormData, status: (val || 'aktif') as 'aktif' | 'cuti' })}
                   options={[
                     { value: 'aktif', label: 'Aktif' },
                     { value: 'cuti', label: 'Cuti' }
                   ]}
-                  placeholder="Pilih Status..."
+                  className="w-full"
                 />
               </div>
             </div>
-          </div>
 
-          <button type="submit" disabled={actionLoading} className="w-full py-5 bg-slate-900 text-white rounded-2xl font-black text-[10px] uppercase tracking-widest shadow-xl hover:bg-black transition-all">DAFTARKAN PENGGUNA</button>
-        </form>
-      </Modal>
-
-      <Modal isOpen={modalMode === 'edit'} onClose={() => setModalMode(null)} title="Manajemen Data Pengguna" maxWidth="max-w-3xl">
-        {selectedUser && (
-          <form onSubmit={handleUpdateUser} className="space-y-8 text-slate-900">
-            <div className="bg-blue-50/50 p-6 rounded-[2rem] border border-blue-100/50">
-              <h5 className="text-[10px] font-black text-blue-600 uppercase tracking-widest mb-4 flex items-center gap-2">
-                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" /></svg>
-                Informasi Personal & Akses
-              </h5>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                  <label className={labelClass}>Nama Lengkap</label>
-                  <input type="text" value={userFormData.displayName} onChange={e => setUserFormData({ ...userFormData, displayName: e.target.value })} className={inputClass} />
-                </div>
-                <div>
-                  <label className={labelClass}>WhatsApp</label>
-                  <input type="tel" value={userFormData.phoneNumber} onChange={e => setUserFormData({ ...userFormData, phoneNumber: e.target.value })} className={inputClass} />
-                </div>
-                <div>
-                  <label className={labelClass}>Role Sistem</label>
-                  <AnimatedSelect
-                    value={userFormData.role}
-                    onChange={(val) => setUserFormData({ ...userFormData, role: val as UserRole })}
-                    options={[
-                      { value: 'student', label: 'Siswa (Penghuni)' },
-                      { value: 'tukang_galon', label: 'Tukang Galon (Kurir)' },
-                      { value: 'admin', label: 'Administrator' }
-                    ]}
-                    placeholder="Pilih Role..."
-                  />
-                </div>
-                <div>
-                  <label className={labelClass}>Penempatan Kamar</label>
-                  <AnimatedSelect
-                    value={userFormData.roomId || ''}
-                    onChange={(val) => setUserFormData({ ...userFormData, roomId: val })}
-                    options={[
-                      { value: '', label: 'Belum Ada Kamar' },
-                      ...rooms.map(r => ({ value: r.id, label: r.name }))
-                    ]}
-                    placeholder="Pilih Kamar..."
-                  />
-                </div>
-                <div className="md:col-span-2">
-                  <label className={labelClass}>Identitas Email (Read-Only)</label>
-                  <input type="text" value={userFormData.email} disabled className="w-full px-5 py-3 bg-slate-100 border border-slate-200 rounded-xl font-bold text-slate-400 text-sm cursor-not-allowed" />
-                </div>
-              </div>
-            </div>
-
-            <div className="bg-slate-50 p-6 rounded-[2rem] border border-slate-200/60">
-              <h5 className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-4 flex items-center gap-2">
-                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" /></svg>
-                Statistik & Antrean Galon
-              </h5>
-              <div className="grid grid-cols-2 md:grid-cols-6 gap-4">
-                <div>
-                  <label className={labelClass}>Urutan Turn</label>
-                  <input type="number" value={userFormData.turnOrder} onChange={e => setUserFormData({ ...userFormData, turnOrder: Number(e.target.value) })} className={inputClass} />
-                </div>
-                <div>
-                  <label className={labelClass}>Quota Sisa</label>
-                  <input type="number" value={userFormData.bypassQuota} onChange={e => setUserFormData({ ...userFormData, bypassQuota: Number(e.target.value) })} className={inputClass} />
-                </div>
-                <div>
-                  <label className={labelClass}>Max Quota</label>
-                  <input type="number" value={userFormData.maxBypassQuota} onChange={e => setUserFormData({ ...userFormData, maxBypassQuota: Number(e.target.value) })} className={inputClass} />
-                </div>
-                <div>
-                  <label className={labelClass}>Skip Point</label>
-                  <input type="number" value={userFormData.skipCredits} onChange={e => setUserFormData({ ...userFormData, skipCredits: Number(e.target.value) })} className={inputClass} />
-                </div>
-                <div>
-                  <label className={labelClass}>Debt Galon</label>
-                  <input type="number" value={userFormData.bypassDebt} onChange={e => setUserFormData({ ...userFormData, bypassDebt: Number(e.target.value) })} className={inputClass} />
-                </div>
-                <div>
-                  <label className={labelClass}>Status</label>
-                  <AnimatedSelect
-                    value={userFormData.status}
-                    onChange={(val) => setUserFormData({ ...userFormData, status: val as 'aktif' | 'cuti' })}
-                    options={[
-                      { value: 'aktif', label: 'Aktif' },
-                      { value: 'cuti', label: 'Cuti' }
-                    ]}
-                    placeholder="Pilih Status..."
-                  />
-                </div>
-              </div>
-            </div>
-
-            <div className="flex flex-col gap-3">
-              <button type="submit" disabled={actionLoading} className="w-full py-4 bg-slate-900 text-white rounded-2xl font-black text-[10px] uppercase tracking-widest shadow-xl hover:bg-black transition-all">SIMPAN SEMUA PERUBAHAN</button>
-              <button type="button" onClick={() => setModalMode(null)} className="w-full py-3 text-[9px] font-black text-slate-400 uppercase tracking-widest hover:text-slate-600 transition-all">Batal</button>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setModalMode(null)} className="px-4 py-2 rounded-lg border border-slate-200 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer">Batal</button>
+              <GlassButton type="submit" size="md" material="tinted" disabled={actionLoading} className="bg-blue-600 text-white">
+                Simpan perubahan
+              </GlassButton>
             </div>
           </form>
         )}
       </Modal>
 
-      <Modal isOpen={modalMode === 'user-detail'} onClose={() => setModalMode(null)} title="Informasi & Metrik Lengkap" maxWidth="max-w-2xl">
+      <Modal isOpen={modalMode === 'user-detail'} onClose={() => setModalMode(null)} title="Detail pengguna" maxWidth="max-w-2xl">
         {selectedUser && (
-          <div className="space-y-8">
-            {/* Header with Avatar */}
-            <div className="flex flex-col items-center gap-4 text-center">
-              <div className="h-28 w-28 rounded-[2.5rem] bg-slate-100 p-1 shadow-lg border-2 border-white">
-                {selectedUser.photoUrl ? <img src={selectedUser.photoUrl} className="w-full h-full object-cover rounded-[2.2rem]" /> : <div className="w-full h-full flex items-center justify-center text-4xl font-black text-slate-300">{selectedUser.displayName.charAt(0)}</div>}
+          <div className="space-y-5">
+            <div className="flex items-center gap-3">
+              <div className="h-12 w-12 rounded-full bg-slate-100 border border-slate-200 flex items-center justify-center text-base font-semibold text-slate-700 overflow-hidden shrink-0">
+                {selectedUser.photoUrl ? <img src={selectedUser.photoUrl} alt={selectedUser.displayName} className="w-full h-full object-cover" /> : selectedUser.displayName.charAt(0)}
               </div>
               <div>
-                <h4 className="text-2xl font-black text-slate-900 tracking-tighter">{selectedUser.displayName}</h4>
-                <p className="text-xs font-bold text-slate-400 uppercase tracking-widest mt-1">{selectedUser.email}</p>
-                <div className="flex items-center justify-center gap-2 mt-2">
-                  <span className={`inline-block px-3 py-1 rounded-lg text-[8px] font-black uppercase tracking-widest ${selectedUser.role === 'admin' ? 'bg-red-100 text-red-600' : selectedUser.role === 'tukang_galon' ? 'bg-amber-100 text-amber-600' : 'bg-blue-100 text-blue-600'}`}>{selectedUser.role}</span>
-                  {selectedUser.status === 'cuti' && <span className="inline-block px-3 py-1 rounded-lg text-[8px] font-black uppercase tracking-widest bg-amber-100 text-amber-600">CUTI</span>}
+                <h4 className="text-base font-semibold text-slate-900">{selectedUser.displayName}</h4>
+                <p className="text-xs text-slate-500">{selectedUser.email}</p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-3 text-center">
+              <div className="rounded-xl border border-slate-200 p-3">
+                <p className="text-xs text-slate-500 mb-2">Kuota bypass</p>
+                <div className="flex items-center justify-center gap-2">
+                  <button type="button" onClick={() => updateDoc(doc(db, 'users', selectedUser.uid), { bypassQuota: Math.max(0, (selectedUser.bypassQuota || 0) - 1) })} className="h-7 w-7 rounded-md border border-slate-200 hover:bg-slate-50 cursor-pointer">-</button>
+                  <span className="text-base font-semibold tabular-nums">{selectedUser.bypassQuota || 0}</span>
+                  <button type="button" onClick={() => updateDoc(doc(db, 'users', selectedUser.uid), { bypassQuota: (selectedUser.bypassQuota || 0) + 1 })} className="h-7 w-7 rounded-md border border-slate-200 hover:bg-slate-50 cursor-pointer">+</button>
+                </div>
+              </div>
+              <div className="rounded-xl border border-slate-200 p-3">
+                <p className="text-xs text-slate-500 mb-2">Skip point</p>
+                <div className="flex items-center justify-center gap-2">
+                  <button type="button" onClick={() => updateDoc(doc(db, 'users', selectedUser.uid), { skipCredits: Math.max(0, (selectedUser.skipCredits || 0) - 1) })} className="h-7 w-7 rounded-md border border-slate-200 hover:bg-slate-50 cursor-pointer">-</button>
+                  <span className="text-base font-semibold text-emerald-700 tabular-nums">{selectedUser.skipCredits || 0}</span>
+                  <button type="button" onClick={() => updateDoc(doc(db, 'users', selectedUser.uid), { skipCredits: (selectedUser.skipCredits || 0) + 1 })} className="h-7 w-7 rounded-md border border-slate-200 hover:bg-slate-50 cursor-pointer">+</button>
+                </div>
+              </div>
+              <div className="rounded-xl border border-slate-200 p-3">
+                <p className="text-xs text-slate-500 mb-2">Utang galon</p>
+                <div className="flex items-center justify-center gap-2">
+                  <button type="button" onClick={() => updateDoc(doc(db, 'users', selectedUser.uid), { bypassDebt: Math.max(0, (selectedUser.bypassDebt || 0) - 1) })} className="h-7 w-7 rounded-md border border-slate-200 hover:bg-slate-50 cursor-pointer">-</button>
+                  <span className="text-base font-semibold text-rose-700 tabular-nums">{selectedUser.bypassDebt || 0}</span>
+                  <button type="button" onClick={() => updateDoc(doc(db, 'users', selectedUser.uid), { bypassDebt: (selectedUser.bypassDebt || 0) + 1 })} className="h-7 w-7 rounded-md border border-slate-200 hover:bg-slate-50 cursor-pointer">+</button>
                 </div>
               </div>
             </div>
 
-            {/* Editable Metrics Section */}
-            <div className="bg-slate-50 p-6 rounded-[2rem] border border-slate-100 space-y-4">
-              <h5 className="text-[10px] font-black text-slate-500 uppercase tracking-widest flex items-center gap-2">
-                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" /></svg>
-                Edit Metrik Pribadi (Klik untuk ubah)
-              </h5>
-              <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
-                {/* Bypass Quota */}
-                <div className="bg-white p-4 rounded-2xl border border-slate-100 text-center group">
-                  <p className="text-[7px] font-black text-slate-400 uppercase tracking-widest mb-2">Quota Bypass</p>
-                  <div className="flex items-center justify-center gap-2">
-                    <button
-                      onClick={async () => {
-                        const newVal = Math.max(0, (selectedUser.bypassQuota || 0) - 1);
-                        await updateDoc(doc(db, 'users', selectedUser.uid), { bypassQuota: newVal });
-                        setSelectedUser({ ...selectedUser, bypassQuota: newVal });
-                        showToast('Quota updated');
-                      }}
-                      className="w-8 h-8 bg-slate-100 hover:bg-red-100 hover:text-red-600 rounded-lg flex items-center justify-center font-black text-slate-400 transition-all"
-                    >-</button>
-                    <span className="text-xl font-black text-blue-600 min-w-[40px]">{selectedUser.bypassQuota || 0}</span>
-                    <button
-                      onClick={async () => {
-                        const newVal = (selectedUser.bypassQuota || 0) + 1;
-                        await updateDoc(doc(db, 'users', selectedUser.uid), { bypassQuota: newVal });
-                        setSelectedUser({ ...selectedUser, bypassQuota: newVal });
-                        showToast('Quota updated');
-                      }}
-                      className="w-8 h-8 bg-slate-100 hover:bg-emerald-100 hover:text-emerald-600 rounded-lg flex items-center justify-center font-black text-slate-400 transition-all"
-                    >+</button>
-                  </div>
-                  <p className="text-[8px] text-slate-300 mt-1">/ {selectedUser.maxBypassQuota || 3} max</p>
-                </div>
-
-                {/* Skip Credits */}
-                <div className="bg-white p-4 rounded-2xl border border-emerald-100 text-center group">
-                  <p className="text-[7px] font-black text-emerald-600 uppercase tracking-widest mb-2">Skip Point</p>
-                  <div className="flex items-center justify-center gap-2">
-                    <button
-                      onClick={async () => {
-                        const newVal = Math.max(0, (selectedUser.skipCredits || 0) - 1);
-                        await updateDoc(doc(db, 'users', selectedUser.uid), { skipCredits: newVal });
-                        setSelectedUser({ ...selectedUser, skipCredits: newVal });
-                        showToast('Skip Point updated');
-                      }}
-                      className="w-8 h-8 bg-emerald-50 hover:bg-red-100 hover:text-red-600 rounded-lg flex items-center justify-center font-black text-emerald-400 transition-all"
-                    >-</button>
-                    <span className="text-xl font-black text-emerald-600 min-w-[40px]">{selectedUser.skipCredits || 0}</span>
-                    <button
-                      onClick={async () => {
-                        const newVal = (selectedUser.skipCredits || 0) + 1;
-                        await updateDoc(doc(db, 'users', selectedUser.uid), { skipCredits: newVal });
-                        setSelectedUser({ ...selectedUser, skipCredits: newVal });
-                        showToast('Skip Point updated');
-                      }}
-                      className="w-8 h-8 bg-emerald-50 hover:bg-emerald-200 rounded-lg flex items-center justify-center font-black text-emerald-400 transition-all"
-                    >+</button>
-                  </div>
-                </div>
-
-                {/* Bypass Debt */}
-                <div className="bg-white p-4 rounded-2xl border border-red-100 text-center group">
-                  <p className="text-[7px] font-black text-red-600 uppercase tracking-widest mb-2">Utang Galon</p>
-                  <div className="flex items-center justify-center gap-2">
-                    <button
-                      onClick={async () => {
-                        const newVal = Math.max(0, (selectedUser.bypassDebt || 0) - 1);
-                        await updateDoc(doc(db, 'users', selectedUser.uid), { bypassDebt: newVal });
-                        setSelectedUser({ ...selectedUser, bypassDebt: newVal });
-                        showToast('Utang updated');
-                      }}
-                      className="w-8 h-8 bg-red-50 hover:bg-emerald-100 hover:text-emerald-600 rounded-lg flex items-center justify-center font-black text-red-400 transition-all"
-                    >-</button>
-                    <span className="text-xl font-black text-red-600 min-w-[40px]">{selectedUser.bypassDebt || 0}</span>
-                    <button
-                      onClick={async () => {
-                        const newVal = (selectedUser.bypassDebt || 0) + 1;
-                        await updateDoc(doc(db, 'users', selectedUser.uid), { bypassDebt: newVal });
-                        setSelectedUser({ ...selectedUser, bypassDebt: newVal });
-                        showToast('Utang updated');
-                      }}
-                      className="w-8 h-8 bg-red-50 hover:bg-red-200 rounded-lg flex items-center justify-center font-black text-red-400 transition-all"
-                    >+</button>
-                  </div>
-                </div>
-
-                {/* Status Toggle */}
-                <div className="bg-white p-4 rounded-2xl border border-amber-100 text-center md:col-span-2">
-                  <p className="text-[7px] font-black text-amber-600 uppercase tracking-widest mb-2">Status Keaktifan</p>
-                  <div className="flex items-center justify-center gap-4">
-                    <button
-                      onClick={async () => {
-                        await updateDoc(doc(db, 'users', selectedUser.uid), { status: 'aktif' });
-                        setSelectedUser({ ...selectedUser, status: 'aktif' });
-                        showToast('Status diubah ke AKTIF');
-                      }}
-                      className={`px-6 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${selectedUser.status !== 'cuti' ? 'bg-emerald-500 text-white shadow-lg shadow-emerald-200' : 'bg-slate-100 text-slate-400 hover:bg-emerald-50 hover:text-emerald-600'}`}
-                    >
-                      AKTIF
-                    </button>
-                    <button
-                      onClick={async () => {
-                        await updateDoc(doc(db, 'users', selectedUser.uid), { status: 'cuti' });
-                        await advanceTurnIfNeeded(selectedUser.uid, selectedUser.roomId);
-                        setSelectedUser({ ...selectedUser, status: 'cuti' });
-                        showToast('Status diubah ke CUTI - Giliran dipindahkan ke anggota berikutnya');
-                      }}
-                      className={`px-6 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${selectedUser.status === 'cuti' ? 'bg-amber-500 text-white shadow-lg shadow-amber-200' : 'bg-slate-100 text-slate-400 hover:bg-amber-50 hover:text-amber-600'}`}
-                    >
-                      CUTI
-                    </button>
-                  </div>
-                </div>
-
-                {/* Total Purchases (Read-only) */}
-                <div className="bg-white p-4 rounded-2xl border border-slate-100 text-center">
-                  <p className="text-[7px] font-black text-slate-400 uppercase tracking-widest mb-2">Total Galon</p>
-                  <span className="text-xl font-black text-slate-900">{purchases.filter(p => p.buyerUid === selectedUser.uid && p.roomId === selectedUser.roomId).length}</span>
-                </div>
+            <div className="space-y-2">
+              <h5 className="text-xs font-semibold text-slate-700">Riwayat transaksi penghuni</h5>
+              <div className="border border-slate-200 rounded-xl overflow-auto max-h-56 custom-scrollbar">
+                <table className="w-full text-left border-collapse text-sm">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-xs font-medium text-slate-500 sticky top-0">
+                      <th className="py-2 px-3">Waktu</th>
+                      <th className="py-2 px-3">Kamar</th>
+                      <th className="py-2 px-3 text-right">Biaya</th>
+                      <th className="py-2 px-3 text-right">Bukti</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {purchases.filter(p => p.buyerUid === selectedUser.uid).length === 0 ? (
+                      <tr>
+                        <td colSpan={4} className="py-6 text-center text-xs text-slate-400">Belum ada transaksi oleh penghuni ini</td>
+                      </tr>
+                    ) : (
+                      purchases.filter(p => p.buyerUid === selectedUser.uid).map(p => (
+                        <tr key={p.id}>
+                          <td className="py-2 px-3 text-xs text-slate-500 whitespace-nowrap tabular-nums">{formatDate(p.timestamp)}</td>
+                          <td className="py-2 px-3 text-xs font-medium text-slate-800">{p.roomName}</td>
+                          <td className="py-2 px-3 text-right text-xs font-medium text-slate-900 tabular-nums whitespace-nowrap">Rp {(p.cost || 0).toLocaleString()}</td>
+                          <td className="py-2 px-3 text-right">
+                            {(p.photoUrls && p.photoUrls.length > 0) || (p.deliveryProofUrls && p.deliveryProofUrls.length > 0) ? (
+                              <div className="inline-flex items-center gap-1.5">
+                                {p.photoUrls && p.photoUrls.length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openProofPreview(p.photoUrls)}
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 cursor-pointer whitespace-nowrap"
+                                  >
+                                    <ImageIcon className="w-3 h-3 text-slate-500" />
+                                    <span>Bukti{p.photoUrls.length > 1 ? ` (${p.photoUrls.length})` : ''}</span>
+                                  </button>
+                                )}
+                                {p.deliveryProofUrls && p.deliveryProofUrls.length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openProofPreview(p.deliveryProofUrls)}
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-xs font-medium text-emerald-700 cursor-pointer whitespace-nowrap"
+                                  >
+                                    <span>Kurir</span>
+                                  </button>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="text-xs text-slate-400">-</span>
+                            )}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
               </div>
             </div>
 
-            {/* Action Buttons */}
-            <div className="flex gap-3">
-              <button onClick={() => openUserAction(selectedUser, 'edit')} className="flex-1 py-4 bg-blue-600 text-white rounded-2xl font-black text-[10px] uppercase tracking-widest shadow-lg hover:bg-blue-700 transition-all flex items-center justify-center gap-2">
-                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" /></svg>
-                Edit Lengkap
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => openUserAction(selectedUser, 'edit')} className="px-4 py-2 rounded-lg border border-slate-200 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer">
+                Edit lengkap
               </button>
-              <button onClick={() => setModalMode(null)} className="flex-1 py-4 bg-slate-900 text-white rounded-2xl font-black text-[10px] uppercase tracking-widest shadow-xl hover:bg-black transition-all">
+              <GlassButton size="md" material="tinted" className="bg-blue-600 text-white" onClick={() => setModalMode(null)}>
                 Tutup
-              </button>
+              </GlassButton>
             </div>
           </div>
         )}
       </Modal>
 
-      <Modal isOpen={modalMode === 'delete'} onClose={() => setModalMode(null)} title="Hapus Pengguna"><div className="text-center space-y-6"><p className="text-sm font-bold text-slate-500 leading-relaxed">Hapus akun <span className="text-slate-900 font-black">{selectedUser?.displayName}</span>?</p><div className="flex flex-col gap-3"><button onClick={handleDeleteUser} disabled={actionLoading} className="w-full py-4 bg-red-600 text-white rounded-2xl text-[10px] font-black uppercase tracking-widest shadow-lg shadow-red-200">YA, HAPUS PERMANEN</button><button onClick={() => setModalMode(null)} className="w-full py-4 bg-slate-50 text-slate-400 rounded-2xl text-[10px] font-black uppercase tracking-widest">BATALKAN</button></div></div></Modal>
+      <Modal isOpen={modalMode === 'delete'} onClose={() => setModalMode(null)} title="Hapus pengguna">
+        <div className="space-y-5">
+          <p className="text-sm text-slate-600">
+            Hapus permanen akun <strong className="text-slate-900">{selectedUser?.displayName}</strong>?
+          </p>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setModalMode(null)} className="px-4 py-2 rounded-lg border border-slate-200 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer">Batal</button>
+            <GlassButton size="md" material="tinted" disabled={actionLoading} className="bg-rose-600 text-white" onClick={handleDeleteUser}>
+              Hapus akun
+            </GlassButton>
+          </div>
+        </div>
+      </Modal>
 
-      <Modal isOpen={modalMode === 'create-room'} onClose={() => setModalMode(null)} title="Kamar Baru"><form onSubmit={handleCreateRoom} className="space-y-6 text-slate-900"><div><label className={labelClass}>Nama Kamar</label><input type="text" value={roomFormData.name} onChange={e => setRoomFormData({ name: e.target.value })} className={inputClass} placeholder="Kamar A-1" required /></div><button type="submit" disabled={actionLoading} className="w-full py-5 bg-slate-900 text-white rounded-2xl font-black text-[10px] uppercase tracking-widest shadow-xl">BUAT KAMAR</button></form></Modal>
-
-      <Modal isOpen={previewPhotos !== null} onClose={() => { setPreviewPhotos(null); setActivePreviewIdx(0); }} title="Bukti Transaksi" maxWidth="max-w-4xl">{previewPhotos && (<div className="space-y-8"><div className="relative w-full overflow-hidden rounded-[2.5rem] group cursor-grab active:cursor-grabbing" onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd}><div className="flex transition-transform duration-700" style={{ transform: `translateX(-${activePreviewIdx * 100}%)` }}>{previewPhotos.map((img, idx) => (<div key={idx} className="min-w-full flex justify-center items-center bg-slate-50/50 p-4"><img src={img} className="max-w-full max-h-[60vh] object-contain shadow-2xl border-4 border-white rounded-[2rem]" /></div>))}</div>{previewPhotos.length > 1 && (<><button onClick={() => setActivePreviewIdx((activePreviewIdx - 1 + previewPhotos.length) % previewPhotos.length)} className="absolute left-6 top-1/2 -translate-y-1/2 p-4 bg-white/90 rounded-full shadow-xl"><svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M15 19l-7-7 7-7" /></svg></button><button onClick={() => setActivePreviewIdx((activePreviewIdx + 1) % previewPhotos.length)} className="absolute right-6 top-1/2 -translate-y-1/2 p-4 bg-white/90 rounded-full shadow-xl"><svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M9 5l7 7-7 7" /></svg></button></>)}</div><div className="flex flex-col items-center gap-6">{previewPhotos.length > 1 && (<div className="flex gap-2 justify-center">{previewPhotos.map((_, i) => (<button key={i} onClick={() => setActivePreviewIdx(i)} className={`h-2 rounded-full transition-all ${i === activePreviewIdx ? 'bg-slate-900 w-10' : 'bg-slate-200 w-2'}`}></button>))}</div>)}<button onClick={() => { setPreviewPhotos(null); setActivePreviewIdx(0); }} className="w-full bg-slate-900 text-white py-5 rounded-[1.8rem] font-black text-xs uppercase shadow-lg tracking-widest active:scale-95 transition-transform">TUTUP ARSIP</button></div></div>)}</Modal>
+      <Modal isOpen={previewPhotos !== null} onClose={() => { setPreviewPhotos(null); setActivePreviewIdx(0); }} title="Bukti foto" maxWidth="max-w-3xl">
+        {previewPhotos && (
+          <div className="space-y-4">
+            <div
+              className="relative overflow-hidden rounded-xl border border-slate-200 bg-slate-50"
+              onTouchStart={onTouchStart}
+              onTouchMove={onTouchMove}
+              onTouchEnd={onTouchEnd}
+            >
+              <div className="flex transition-transform duration-300" style={{ transform: `translateX(-${activePreviewIdx * 100}%)` }}>
+                {previewPhotos.map((img, idx) => (
+                  <div key={idx} className="min-w-full flex justify-center items-center p-4">
+                    <img src={img} alt={`Bukti ${idx + 1}`} className="max-w-full max-h-[60vh] object-contain rounded-lg" />
+                  </div>
+                ))}
+              </div>
+              {previewPhotos.length > 1 && (
+                <>
+                  <button type="button" aria-label="Sebelumnya" onClick={() => setActivePreviewIdx((activePreviewIdx - 1 + previewPhotos.length) % previewPhotos.length)} className="absolute left-3 top-1/2 -translate-y-1/2 h-9 w-9 rounded-full bg-white border border-slate-200 shadow-sm text-slate-700 flex items-center justify-center cursor-pointer">
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <button type="button" aria-label="Selanjutnya" onClick={() => setActivePreviewIdx((activePreviewIdx + 1) % previewPhotos.length)} className="absolute right-3 top-1/2 -translate-y-1/2 h-9 w-9 rounded-full bg-white border border-slate-200 shadow-sm text-slate-700 flex items-center justify-center cursor-pointer">
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </>
+              )}
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-xs text-slate-500 tabular-nums">Foto {activePreviewIdx + 1} dari {previewPhotos.length}</span>
+              <GlassButton size="sm" onClick={() => { setPreviewPhotos(null); setActivePreviewIdx(0); }}>
+                Tutup
+              </GlassButton>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 };

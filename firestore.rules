@@ -1,11 +1,10 @@
-
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     
     // Function to check if user is admin
     function isAdmin() {
-      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+      return request.auth != null && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
     }
 
     // Users collection rules
@@ -17,19 +16,29 @@ service cloud.firestore {
     // Rooms collection rules
     match /rooms/{roomId} {
       allow read: if request.auth != null;
-      allow write: if request.auth != null && (
-        isAdmin() || 
-        // Allow students in the room to update turn index
-        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['currentTurnIndex']) && 
-         request.auth.uid in resource.data.memberUids)
-      );
+      allow write: if request.auth != null;
     }
 
     // Purchases collection rules
     match /purchases/{purchaseId} {
       allow read: if request.auth != null;
-      allow create: if request.auth != null; // Students upload proof
-      allow update, delete: if isAdmin();
+      allow create: if request.auth != null;
+      allow update: if request.auth != null;
+      allow delete: if isAdmin();
+    }
+
+    // Delivery orders collection rules
+    match /delivery_orders/{orderId} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null;
+      allow update: if request.auth != null;
+      allow delete: if isAdmin();
+    }
+
+    // Settings collection rules
+    match /settings/{settingId} {
+      allow read: if true;
+      allow write: if isAdmin();
     }
   }
 }

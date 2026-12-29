@@ -5,6 +5,7 @@ import { doc, getDoc, setDoc, updateDoc, onSnapshot } from 'firebase/firestore';
 import { auth, db } from './firebase';
 import { UserProfile, AppSettings } from './types';
 import { ToastProvider } from './context/ToastContext';
+import { GlassSurfaceProvider } from '@/components/liquid-glass';
 
 import Login from './pages/Login';
 import Register from './pages/Register';
@@ -29,7 +30,6 @@ const App: React.FC = () => {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    // Listen for global settings
     const unsubSettings = onSnapshot(doc(db, 'settings', 'global'), (snap) => {
       if (snap.exists()) {
         setSettings(snap.data() as AppSettings);
@@ -64,7 +64,7 @@ const App: React.FC = () => {
             setUser(newUser);
           }
         } catch (error) {
-          console.error("Error fetching user profile:", error);
+          console.error('Error fetching user profile:', error);
         }
       } else {
         setUser(null);
@@ -100,51 +100,66 @@ const App: React.FC = () => {
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50">
-        <div className="flex flex-col items-center gap-4">
-          <div className="animate-spin rounded-full h-12 w-12 border-t-4 border-blue-600 border-solid"></div>
-          <p className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em]">Memuat Profil...</p>
+      <div className="min-h-screen flex items-center justify-center bg-[#F8F9FB]">
+        <div className="flex flex-col items-center gap-3">
+          <div className="h-7 w-7 rounded-full border-2 border-slate-200 border-t-blue-600 animate-spin" />
+          <p className="text-xs font-medium text-slate-500">Memuat profil...</p>
         </div>
       </div>
     );
   }
 
-  const renderDashboard = () => {
-    if (!user) return null;
-    switch (user.role) {
-      case 'admin': return <AdminDashboard />;
-      case 'tukang_galon': return <TukangGalonDashboard user={user} />;
-      default: return <StudentDashboard user={user} />;
-    }
-  };
-
   return (
     <AppContext.Provider value={{ user, settings, loading }}>
-      <ToastProvider>
-        <Router>
-          <Routes>
-            <Route path="/login" element={user ? <Navigate to="/" replace /> : <Login />} />
-            <Route path="/register" element={user ? <Navigate to="/" replace /> : <Register />} />
-            <Route
-              path="/"
-              element={
-                user ? (
-                  <Layout user={user}>
-                    {renderDashboard()}
-                  </Layout>
-                ) : <Navigate to="/login" replace />
-              }
-            />
-            <Route
-              path="/profile"
-              element={
-                user ? <Layout user={user}><Profile user={user} onUpdate={(updated) => setUser(updated)} /></Layout> : <Navigate to="/login" replace />
-              }
-            />
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
-        </Router>
-      </ToastProvider>
+      <GlassSurfaceProvider surface="frosted">
+        <ToastProvider>
+          <div className="min-h-screen bg-[#F8F9FB] text-slate-900 overflow-x-clip">
+            <Router>
+              <Routes>
+                <Route path="/login" element={user ? <Navigate to="/" replace /> : <Login />} />
+                <Route path="/register" element={user ? <Navigate to="/" replace /> : <Register />} />
+                <Route
+                  path="/"
+                  element={
+                    user ? (
+                      user.role === 'admin' ? (
+                        <AdminDashboard user={user} onUpdateUser={(updated) => setUser(updated)} />
+                      ) : (
+                        <Layout user={user}>
+                          {user.role === 'tukang_galon' ? (
+                            <TukangGalonDashboard user={user} />
+                          ) : (
+                            <StudentDashboard user={user} />
+                          )}
+                        </Layout>
+                      )
+                    ) : (
+                      <Navigate to="/login" replace />
+                    )
+                  }
+                />
+                <Route
+                  path="/profile"
+                  element={
+                    user ? (
+                      user.role === 'admin' ? (
+                        <AdminDashboard user={user} onUpdateUser={(updated) => setUser(updated)} initialSection="profile" />
+                      ) : (
+                        <Layout user={user}>
+                          <Profile user={user} onUpdate={(updated) => setUser(updated)} />
+                        </Layout>
+                      )
+                    ) : (
+                      <Navigate to="/login" replace />
+                    )
+                  }
+                />
+                <Route path="*" element={<Navigate to="/" replace />} />
+              </Routes>
+            </Router>
+          </div>
+        </ToastProvider>
+      </GlassSurfaceProvider>
     </AppContext.Provider>
   );
 };
