@@ -21,6 +21,7 @@ const Register: React.FC = () => {
 
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
+    (document.activeElement as HTMLElement | null)?.blur?.();
     setError('');
 
     if (password !== confirmPassword) {

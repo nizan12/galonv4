@@ -24,6 +24,7 @@ const Login: React.FC = () => {
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
+    (document.activeElement as HTMLElement | null)?.blur?.();
     setLoading(true);
     setError('');
     try {

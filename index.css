@@ -76,10 +76,16 @@ body {
   background: #FFFFFF;
   border: 1px solid #E2E8F0;
   color: #0F172A;
-  font-size: 0.875rem;
+  font-size: 16px;
   font-weight: 500;
   outline: none;
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+@media (min-width: 640px) {
+  .panel-input {
+    font-size: 0.875rem;
+  }
 }
 
 .panel-input::placeholder {
