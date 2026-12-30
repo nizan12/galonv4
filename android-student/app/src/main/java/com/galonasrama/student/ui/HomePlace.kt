@@ -250,8 +250,9 @@ fun HomePlace(
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Avatar(
+                        UserAvatar(
                             name = state.activeMember?.displayName ?: "?",
+                            photoUrl = state.activeMember?.photoUrl,
                             size = 52.dp,
                             online = state.isMyTurn
                         )
@@ -394,7 +395,14 @@ fun HomePlace(
                         first = idx == 0,
                         last = idx == state.members.lastIndex,
                         selected = isActive,
-                        leading = { Avatar(member.displayName, size = 38.dp, online = isActive && !isCuti) },
+                        leading = {
+                            UserAvatar(
+                                name = member.displayName,
+                                photoUrl = member.photoUrl,
+                                size = 38.dp,
+                                online = isActive && !isCuti
+                            )
+                        },
                         trailing = {
                             Text(
                                 statusText,

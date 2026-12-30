@@ -166,6 +166,10 @@ class StudentRepository {
         }
     }
 
+    suspend fun updateProfilePhoto(user: UserProfile, photoDataUrl: String) {
+        db.collection("users").document(user.uid).update("photoUrl", photoDataUrl).await()
+    }
+
     suspend fun changePassword(currentPassword: String, newPassword: String) {
         val fbUser = auth.currentUser ?: error("Sesi akun tidak ditemukan. Silakan masuk kembali.")
         val email = fbUser.email ?: error("Email akun tidak ditemukan.")

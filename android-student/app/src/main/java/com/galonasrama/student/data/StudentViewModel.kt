@@ -428,6 +428,17 @@ class StudentViewModel(
         }
     }
 
+    fun updateProfilePhoto(context: Context, uri: Uri) {
+        val user = _state.value.currentUserData ?: return
+        runAction("Foto profil diperbarui") {
+            val dataUrl = withContext(Dispatchers.IO) {
+                repo.compressImageToDataUrl(context, uri, maxSize = 300, quality = 55)
+            }
+            repo.updateProfilePhoto(user, dataUrl)
+            null
+        }
+    }
+
     fun changePassword(current: String, next: String, confirm: String, onDone: () -> Unit) {
         when {
             current.isBlank() -> {

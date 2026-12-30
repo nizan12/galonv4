@@ -302,7 +302,14 @@ fun BypassScreen(
                         subtitle = if (member.status == "cuti") "Sedang cuti" else "Skip point: ${member.skipCredits}",
                         first = idx == 0,
                         last = idx == candidates.lastIndex,
-                        leading = { Avatar(member.displayName, size = 40.dp, online = member.status != "cuti") },
+                        leading = {
+                            UserAvatar(
+                                name = member.displayName,
+                                photoUrl = member.photoUrl,
+                                size = 40.dp,
+                                online = member.status != "cuti"
+                            )
+                        },
                         trailing = { Text("Pilih", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary) },
                         onClick = { if (!state.busy) chosen = member }
                     )

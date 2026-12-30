@@ -1,5 +1,11 @@
 package com.galonasrama.student.ui
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,9 +15,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.SystemUpdate
@@ -28,7 +37,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.galonasrama.student.BuildConfig
 import com.galonasrama.student.data.StudentUiState
@@ -45,6 +56,7 @@ import kotlin.math.roundToInt
 fun ProfilePlace(
     state: StudentUiState,
     onUpdateProfile: (name: String, phone: String) -> Unit,
+    onUpdatePhoto: (Uri) -> Unit,
     onChangePassword: (current: String, next: String, confirm: String, onDone: () -> Unit) -> Unit,
     onToggleDark: (Boolean?) -> Unit,
     onToggleDynamic: (Boolean) -> Unit,
@@ -65,6 +77,11 @@ fun ProfilePlace(
     val signOutAnchor = remember { MenuAnchor() }
     val pageBackdrop = rememberGlassBackdrop()
     val needSheetBackdrop = showPasswordSheet || sheetProgress > 0f
+    val pickPhoto = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null && !state.busy) onUpdatePhoto(uri)
+    }
 
     LaunchedEffect(user.displayName, user.phoneNumber) {
         displayName = user.displayName
@@ -115,7 +132,36 @@ fun ProfilePlace(
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Avatar(user.displayName, size = 56.dp, online = user.status != "cuti")
+                            Box(
+                                Modifier
+                                    .size(64.dp)
+                                    .clip(CircleShape)
+                                    .clickable(enabled = !state.busy, role = Role.Button) {
+                                        pickPhoto.launch("image/*")
+                                    }
+                            ) {
+                                UserAvatar(
+                                    name = user.displayName,
+                                    photoUrl = user.photoUrl,
+                                    size = 64.dp,
+                                    online = false
+                                )
+                                Box(
+                                    Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .size(22.dp)
+                                        .background(MaterialTheme.colorScheme.primary, CircleShape)
+                                        .border(2.dp, MaterialTheme.colorScheme.surfaceContainer, CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.CameraAlt,
+                                        contentDescription = "Ganti foto profil",
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                }
+                            }
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(user.displayName, style = MaterialTheme.typography.titleMedium)
                                 Text(user.email, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -123,6 +169,11 @@ fun ProfilePlace(
                                     state.room?.name?.let { "Kamar $it · Penghuni" } ?: "Belum ditempatkan di kamar",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    if (state.busy) "Mengunggah foto..." else "Ketuk foto untuk mengganti",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }

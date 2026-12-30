@@ -242,6 +242,7 @@ private fun MainScreen(
                     else -> ProfilePlace(
                         state = state,
                         onUpdateProfile = model::updateProfile,
+                        onUpdatePhoto = { uri -> model.updateProfilePhoto(context, uri) },
                         onChangePassword = model::changePassword,
                         onToggleDark = model::setDarkOverride,
                         onToggleDynamic = model::setDynamicColor,
