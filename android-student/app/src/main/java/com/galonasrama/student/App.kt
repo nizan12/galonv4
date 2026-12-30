@@ -37,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -190,18 +191,21 @@ private fun MainScreen(
     BackHandler(enabled = isTop && pager.currentPage != 0) { select(0) }
 
     var folded by remember { mutableStateOf(false) }
+    val canFold by rememberUpdatedState(pager.currentPage == 0)
     LaunchedEffect(pager.currentPage) { folded = false }
     val foldWatch = remember {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (!canFold) return Offset.Zero
                 if (available.y < -2f) folded = true
                 if (available.y > 2f) folded = false
                 return Offset.Zero
             }
         }
     }
+    val isFolded = folded && pager.currentPage == 0
     val down by animateFloatAsState(
-        targetValue = if (folded) 1f else 0f,
+        targetValue = if (isFolded) 1f else 0f,
         animationSpec = spring(dampingRatio = 0.82f, stiffness = 340f),
         label = "confirmFold"
     )
@@ -261,7 +265,7 @@ private fun MainScreen(
                 selected = pager.targetPage,
                 onSelect = select,
                 backdrop = backdrop,
-                folded = folded,
+                folded = isFolded,
                 onExpand = { folded = false },
                 modifier = Modifier
                     .align(Alignment.BottomStart)
