@@ -5,6 +5,7 @@ import { UserProfile, Room, PurchaseHistory, DeliveryOrder, StudentStatus } from
 import Modal from '../components/Modal';
 import AnimatedSelect from '../components/AnimatedSelect';
 import AndroidAppBanner from '../components/AndroidAppBanner';
+import ImagePreviewModal from '../components/ImagePreviewModal';
 import { useToast } from '../context/ToastContext';
 import { sendWA } from '../utils/whatsapp';
 import { useApp } from '../App';
@@ -54,7 +55,6 @@ const StudentDashboard: React.FC<StudentDashboardProps> = ({ user }) => {
   const [confirmingReceipt, setConfirmingReceipt] = useState(false);
 
   const [viewingImages, setViewingImages] = useState<string[] | null>(null);
-  const [activeViewIdx, setActiveViewIdx] = useState(0);
 
   const [isBypassModalOpen, setIsBypassModalOpen] = useState(false);
   const [isStatsModalOpen, setIsStatsModalOpen] = useState(false);
@@ -567,16 +567,6 @@ const StudentDashboard: React.FC<StudentDashboardProps> = ({ user }) => {
   const openImageViewer = (urls: string[]) => {
     if (!urls || urls.length === 0) return;
     setViewingImages(urls);
-    setActiveViewIdx(0);
-  };
-
-  const onTouchStart = (e: React.TouchEvent) => { touchEnd.current = null; touchStart.current = e.targetTouches[0].clientX; };
-  const onTouchMove = (e: React.TouchEvent) => { touchEnd.current = e.targetTouches[0].clientX; };
-  const onTouchEnd = () => {
-    if (!touchStart.current || !touchEnd.current || !viewingImages) return;
-    const distance = touchStart.current - touchEnd.current;
-    if (distance > 50) setActiveViewIdx(prev => (prev + 1) % viewingImages.length);
-    if (distance < -50) setActiveViewIdx(prev => (prev - 1 + viewingImages.length) % viewingImages.length);
   };
 
   const safeTurnIndex = members.length > 0
@@ -1245,42 +1235,11 @@ const StudentDashboard: React.FC<StudentDashboardProps> = ({ user }) => {
       </Modal>
 
       {/* Image Viewer Modal */}
-      <Modal isOpen={viewingImages !== null} onClose={() => { setViewingImages(null); setActiveViewIdx(0); }} title="Bukti foto" maxWidth="max-w-3xl">
-        {viewingImages && viewingImages.length > 0 && (
-          <div className="space-y-4">
-            <div
-              className="relative overflow-hidden rounded-xl border border-slate-200 bg-slate-50"
-              onTouchStart={onTouchStart}
-              onTouchMove={onTouchMove}
-              onTouchEnd={onTouchEnd}
-            >
-              <div className="flex transition-transform duration-300" style={{ transform: `translateX(-${activeViewIdx * 100}%)` }}>
-                {viewingImages.map((img, idx) => (
-                  <div key={idx} className="min-w-full flex justify-center items-center p-4">
-                    <img src={img} alt={`Bukti ${idx + 1}`} className="max-w-full max-h-[60vh] object-contain rounded-lg" />
-                  </div>
-                ))}
-              </div>
-              {viewingImages.length > 1 && (
-                <>
-                  <button type="button" aria-label="Sebelumnya" onClick={() => setActiveViewIdx((activeViewIdx - 1 + viewingImages.length) % viewingImages.length)} className="absolute left-3 top-1/2 -translate-y-1/2 h-9 w-9 rounded-full bg-white border border-slate-200 shadow-sm text-slate-700 flex items-center justify-center cursor-pointer">
-                    <ChevronLeft className="w-4 h-4" />
-                  </button>
-                  <button type="button" aria-label="Selanjutnya" onClick={() => setActiveViewIdx((activeViewIdx + 1) % viewingImages.length)} className="absolute right-3 top-1/2 -translate-y-1/2 h-9 w-9 rounded-full bg-white border border-slate-200 shadow-sm text-slate-700 flex items-center justify-center cursor-pointer">
-                    <ChevronRight className="w-4 h-4" />
-                  </button>
-                </>
-              )}
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="text-xs text-slate-500 tabular-nums">Foto {activeViewIdx + 1} dari {viewingImages.length}</span>
-              <GlassButton size="sm" onClick={() => { setViewingImages(null); setActiveViewIdx(0); }}>
-                Tutup
-              </GlassButton>
-            </div>
-          </div>
-        )}
-      </Modal>
+      <ImagePreviewModal
+        images={viewingImages}
+        onClose={() => setViewingImages(null)}
+        title="Bukti foto"
+      />
     </div>
   );
 };

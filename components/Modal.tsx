@@ -13,9 +13,17 @@ interface ModalProps {
   title: string;
   children: React.ReactNode;
   maxWidth?: string;
+  scrollable?: boolean;
 }
 
-const Modal: React.FC<ModalProps> = ({ isOpen, onClose, title, children, maxWidth = 'max-w-lg' }) => {
+const Modal: React.FC<ModalProps> = ({
+  isOpen,
+  onClose,
+  title,
+  children,
+  maxWidth = 'max-w-lg',
+  scrollable = true
+}) => {
   return (
     <GlassDialog
       open={isOpen}
@@ -41,7 +49,11 @@ const Modal: React.FC<ModalProps> = ({ isOpen, onClose, title, children, maxWidt
           </GlassDialogClose>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden custom-scrollbar -mx-3 px-3 py-2">
+        <div
+          className={`min-h-0 flex-1 ${
+            scrollable ? 'overflow-y-auto overflow-x-hidden custom-scrollbar -mx-3 px-3 py-2' : 'overflow-hidden pt-3'
+          }`}
+        >
           {children}
         </div>
       </GlassDialogContent>

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { signOut } from '@firebase/auth';
 import { auth, db, firebaseConfig } from '../firebase';
@@ -23,6 +23,7 @@ import { getAuth, createUserWithEmailAndPassword } from '@firebase/auth';
 import { UserProfile, Room, PurchaseHistory, DeliveryOrder, UserRole } from '../types';
 import Modal from '../components/Modal';
 import AnimatedSelect from '../components/AnimatedSelect';
+import ImagePreviewModal from '../components/ImagePreviewModal';
 import { useToast } from '../context/ToastContext';
 import { useApp } from '../App';
 import Profile from './Profile';
@@ -112,16 +113,11 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ user, onUpdateUser, ini
   const [selectedRoom, setSelectedRoom] = useState<Room | null>(null);
 
   const [previewPhotos, setPreviewPhotos] = useState<string[] | null>(null);
-  const [activePreviewIdx, setActivePreviewIdx] = useState(0);
 
   const openProofPreview = (photos?: string[]) => {
     if (!photos || photos.length === 0) return;
-    setActivePreviewIdx(0);
     setPreviewPhotos(photos);
   };
-
-  const touchStart = useRef<number | null>(null);
-  const touchEnd = useRef<number | null>(null);
 
   const [userFormData, setUserFormData] = useState({
     displayName: '',
@@ -1030,15 +1026,6 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ user, onUpdateUser, ini
       ]
     }
   ];
-
-  const onTouchStart = (e: React.TouchEvent) => { touchStart.current = e.targetTouches[0].clientX; };
-  const onTouchMove = (e: React.TouchEvent) => { touchEnd.current = e.targetTouches[0].clientX; };
-  const onTouchEnd = () => {
-    if (!touchStart.current || !touchEnd.current || !previewPhotos) return;
-    const distance = touchStart.current - touchEnd.current;
-    if (distance > 50) setActivePreviewIdx(prev => (prev + 1) % previewPhotos.length);
-    if (distance < -50) setActivePreviewIdx(prev => (prev - 1 + previewPhotos.length) % previewPhotos.length);
-  };
 
   const selectNav = (id: AdminSection) => {
     setSection(id);
@@ -2448,42 +2435,11 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ user, onUpdateUser, ini
         </div>
       </Modal>
 
-      <Modal isOpen={previewPhotos !== null} onClose={() => { setPreviewPhotos(null); setActivePreviewIdx(0); }} title="Bukti foto" maxWidth="max-w-3xl">
-        {previewPhotos && (
-          <div className="space-y-4">
-            <div
-              className="relative overflow-hidden rounded-xl border border-slate-200 bg-slate-50"
-              onTouchStart={onTouchStart}
-              onTouchMove={onTouchMove}
-              onTouchEnd={onTouchEnd}
-            >
-              <div className="flex transition-transform duration-300" style={{ transform: `translateX(-${activePreviewIdx * 100}%)` }}>
-                {previewPhotos.map((img, idx) => (
-                  <div key={idx} className="min-w-full flex justify-center items-center p-4">
-                    <img src={img} alt={`Bukti ${idx + 1}`} className="max-w-full max-h-[60vh] object-contain rounded-lg" />
-                  </div>
-                ))}
-              </div>
-              {previewPhotos.length > 1 && (
-                <>
-                  <button type="button" aria-label="Sebelumnya" onClick={() => setActivePreviewIdx((activePreviewIdx - 1 + previewPhotos.length) % previewPhotos.length)} className="absolute left-3 top-1/2 -translate-y-1/2 h-9 w-9 rounded-full bg-white border border-slate-200 shadow-sm text-slate-700 flex items-center justify-center cursor-pointer">
-                    <ChevronLeft className="w-4 h-4" />
-                  </button>
-                  <button type="button" aria-label="Selanjutnya" onClick={() => setActivePreviewIdx((activePreviewIdx + 1) % previewPhotos.length)} className="absolute right-3 top-1/2 -translate-y-1/2 h-9 w-9 rounded-full bg-white border border-slate-200 shadow-sm text-slate-700 flex items-center justify-center cursor-pointer">
-                    <ChevronRight className="w-4 h-4" />
-                  </button>
-                </>
-              )}
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="text-xs text-slate-500 tabular-nums">Foto {activePreviewIdx + 1} dari {previewPhotos.length}</span>
-              <GlassButton size="sm" onClick={() => { setPreviewPhotos(null); setActivePreviewIdx(0); }}>
-                Tutup
-              </GlassButton>
-            </div>
-          </div>
-        )}
-      </Modal>
+      <ImagePreviewModal
+        images={previewPhotos}
+        onClose={() => setPreviewPhotos(null)}
+        title="Bukti foto"
+      />
     </div>
   );
 };

@@ -1,9 +1,10 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { db } from '../firebase';
 import { collection, onSnapshot, query, orderBy, doc, updateDoc, serverTimestamp, getDoc } from 'firebase/firestore';
 import { UserProfile, DeliveryOrder } from '../types';
 import { useToast } from '../context/ToastContext';
 import Modal from '../components/Modal';
+import ImagePreviewModal from '../components/ImagePreviewModal';
 import { sendWA } from '../utils/whatsapp';
 import {
   GlassButton,
@@ -14,8 +15,6 @@ import {
 import { Switch } from '@/components/liquid-glass/controls/Switch';
 import {
   Camera,
-  ChevronLeft,
-  ChevronRight,
   MessageCircle,
   Trash2
 } from 'lucide-react';
@@ -33,16 +32,12 @@ const TukangGalonDashboard: React.FC<TukangGalonDashboardProps> = ({ user }) => 
   const [activeTab, setActiveTab] = useState<'incoming' | 'processing' | 'completed'>('incoming');
 
   const [viewingImages, setViewingImages] = useState<string[] | null>(null);
-  const [activeViewIdx, setActiveViewIdx] = useState(0);
 
   const [confirmingOrder, setConfirmingOrder] = useState<DeliveryOrder | null>(null);
   const [completingOrder, setCompletingOrder] = useState<DeliveryOrder | null>(null);
   const [deliveryPhotos, setDeliveryPhotos] = useState<string[]>([]);
   const [isActionLoading, setIsActionLoading] = useState(false);
   const [isCompressing, setIsCompressing] = useState(false);
-
-  const touchStart = useRef<number | null>(null);
-  const touchEnd = useRef<number | null>(null);
 
   useEffect(() => {
     const qOrders = query(collection(db, 'delivery_orders'), orderBy('timestamp', 'desc'));
@@ -204,16 +199,6 @@ const TukangGalonDashboard: React.FC<TukangGalonDashboardProps> = ({ user }) => 
   const openImageViewer = (urls: string[]) => {
     if (!urls || urls.length === 0) return;
     setViewingImages(urls);
-    setActiveViewIdx(0);
-  };
-
-  const onTouchStart = (e: React.TouchEvent) => { touchEnd.current = null; touchStart.current = e.targetTouches[0].clientX; };
-  const onTouchMove = (e: React.TouchEvent) => { touchEnd.current = e.targetTouches[0].clientX; };
-  const onTouchEnd = () => {
-    if (!touchStart.current || !touchEnd.current || !viewingImages) return;
-    const distance = touchStart.current - touchEnd.current;
-    if (distance > 50) setActiveViewIdx(prev => (prev + 1) % viewingImages.length);
-    if (distance < -50) setActiveViewIdx(prev => (prev - 1 + viewingImages.length) % viewingImages.length);
   };
 
   const incomingOrders = useMemo(
@@ -485,42 +470,11 @@ const TukangGalonDashboard: React.FC<TukangGalonDashboardProps> = ({ user }) => 
       </Modal>
 
       {/* Image Viewer Modal */}
-      <Modal isOpen={viewingImages !== null} onClose={() => { setViewingImages(null); setActiveViewIdx(0); }} title="Bukti foto" maxWidth="max-w-3xl">
-        {viewingImages && viewingImages.length > 0 && (
-          <div className="space-y-4">
-            <div
-              className="relative overflow-hidden rounded-xl border border-slate-200 bg-slate-50"
-              onTouchStart={onTouchStart}
-              onTouchMove={onTouchMove}
-              onTouchEnd={onTouchEnd}
-            >
-              <div className="flex transition-transform duration-300" style={{ transform: `translateX(-${activeViewIdx * 100}%)` }}>
-                {viewingImages.map((img, idx) => (
-                  <div key={idx} className="min-w-full flex justify-center items-center p-4">
-                    <img src={img} alt={`Bukti ${idx + 1}`} className="max-w-full max-h-[60vh] object-contain rounded-lg" />
-                  </div>
-                ))}
-              </div>
-              {viewingImages.length > 1 && (
-                <>
-                  <button type="button" aria-label="Sebelumnya" onClick={() => setActiveViewIdx((activeViewIdx - 1 + viewingImages.length) % viewingImages.length)} className="absolute left-3 top-1/2 -translate-y-1/2 h-9 w-9 rounded-full bg-white border border-slate-200 shadow-sm text-slate-700 flex items-center justify-center cursor-pointer">
-                    <ChevronLeft className="w-4 h-4" />
-                  </button>
-                  <button type="button" aria-label="Selanjutnya" onClick={() => setActiveViewIdx((activeViewIdx + 1) % viewingImages.length)} className="absolute right-3 top-1/2 -translate-y-1/2 h-9 w-9 rounded-full bg-white border border-slate-200 shadow-sm text-slate-700 flex items-center justify-center cursor-pointer">
-                    <ChevronRight className="w-4 h-4" />
-                  </button>
-                </>
-              )}
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="text-xs text-slate-500 tabular-nums">Foto {activeViewIdx + 1} dari {viewingImages.length}</span>
-              <button type="button" onClick={() => { setViewingImages(null); setActiveViewIdx(0); }} className="px-4 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer">
-                Tutup
-              </button>
-            </div>
-          </div>
-        )}
-      </Modal>
+      <ImagePreviewModal
+        images={viewingImages}
+        onClose={() => setViewingImages(null)}
+        title="Bukti foto"
+      />
     </div>
   );
 };
