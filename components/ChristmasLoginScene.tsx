@@ -393,8 +393,7 @@ export const CardSnowCap: React.FC = () => (
 const ChristmasLoginScene: React.FC = () => {
   return (
     <div aria-hidden="true" className="pointer-events-none select-none absolute inset-0 overflow-hidden">
-      {/* Soft winter sun & clouds */}
-      <div className="absolute top-[10%] left-[8%] sm:left-[12%] h-24 w-24 sm:h-32 sm:w-32 rounded-full bg-white/90 shadow-[0_0_80px_30px_rgba(255,255,255,0.85)]" />
+      {/* Soft winter clouds */}
       <svg
         viewBox="0 0 1440 220"
         preserveAspectRatio="none"
