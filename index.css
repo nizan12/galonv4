@@ -163,39 +163,182 @@ body {
   border-radius: 20px;
 }
 
-/* Subtle Christmas snowfall for Login page */
-@keyframes christmas-snowfall {
+/* Natural layered snowfall & smoothly gliding Santa for light-mode Login page */
+@keyframes christmas-flake-fall {
   0% {
-    transform: translate3d(0, -16px, 0);
+    transform: translate3d(0, -32px, 0);
     opacity: 0;
   }
-  12% {
-    opacity: var(--flake-opacity, 0.65);
+  6% {
+    opacity: var(--flake-opacity, 0.9);
   }
-  50% {
-    transform: translate3d(var(--flake-drift, 14px), 52vh, 0);
-  }
-  88% {
-    opacity: var(--flake-opacity, 0.65);
+  94% {
+    opacity: var(--flake-opacity, 0.9);
   }
   100% {
-    transform: translate3d(0, 104vh, 0);
+    transform: translate3d(var(--flake-wind, 48px), 106vh, 0);
     opacity: 0;
+  }
+}
+
+@keyframes christmas-flake-sway {
+  0% {
+    transform: translate3d(calc(var(--flake-sway, 16px) * -1), 0, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(var(--flake-sway, 16px), 0, 0) rotate(var(--flake-spin, 180deg));
+  }
+  100% {
+    transform: translate3d(calc(var(--flake-sway, 16px) * -1), 0, 0) rotate(calc(var(--flake-spin, 180deg) * 2));
   }
 }
 
 .christmas-flake {
   position: absolute;
-  top: -12px;
-  border-radius: 9999px;
-  background: rgba(255, 255, 255, 0.92);
-  box-shadow: 0 0 6px rgba(255, 255, 255, 0.35);
-  animation: christmas-snowfall linear infinite;
+  top: -32px;
+  animation: christmas-flake-fall linear infinite;
   will-change: transform, opacity;
+}
+
+.christmas-flake-inner {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  filter: drop-shadow(0 1px 2px rgba(56, 120, 178, 0.35));
+  animation: christmas-flake-sway ease-in-out infinite;
+  will-change: transform;
+}
+
+@keyframes christmas-santa-x {
+  0% {
+    transform: translate3d(-260px, 0, 0);
+    opacity: 0;
+  }
+  4% {
+    opacity: 1;
+  }
+  96% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(calc(100vw + 260px), 0, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes christmas-santa-y {
+  0%, 100% {
+    transform: translate3d(0, 0px, 0) rotate(-1.5deg);
+  }
+  50% {
+    transform: translate3d(0, -14px, 0) rotate(1.5deg);
+  }
+}
+
+.christmas-santa {
+  position: absolute;
+  top: 9%;
+  left: 0;
+  animation: christmas-santa-x 24s linear infinite;
+  will-change: transform, opacity;
+}
+
+.christmas-santa-glide {
+  animation: christmas-santa-y 5.5s ease-in-out infinite;
+  will-change: transform;
+}
+
+@keyframes christmas-deer-soar {
+  0%, 100% {
+    transform: translateY(0px) rotate(-1.5deg);
+  }
+  50% {
+    transform: translateY(-2.5px) rotate(1.5deg);
+  }
+}
+
+@keyframes christmas-front-stride {
+  0%, 100% {
+    transform: rotate(-11deg);
+  }
+  50% {
+    transform: rotate(11deg);
+  }
+}
+
+@keyframes christmas-hind-stride {
+  0%, 100% {
+    transform: rotate(11deg);
+  }
+  50% {
+    transform: rotate(-11deg);
+  }
+}
+
+.christmas-deer-soar {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: christmas-deer-soar 0.58s ease-in-out infinite;
+}
+
+.christmas-front-stride {
+  animation: christmas-front-stride 0.58s ease-in-out infinite;
+}
+
+.christmas-hind-stride {
+  animation: christmas-hind-stride 0.58s ease-in-out infinite;
+}
+
+@keyframes christmas-nose-glow {
+  0%, 100% {
+    opacity: 0.28;
+    transform: scale(0.9);
+  }
+  50% {
+    opacity: 0.68;
+    transform: scale(1.25);
+  }
+}
+
+@keyframes christmas-sparkle {
+  0%, 100% {
+    opacity: 0.2;
+    transform: scale(0.65);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+}
+
+.christmas-rudolph-glow {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: christmas-nose-glow 1.2s ease-in-out infinite;
+}
+
+.christmas-sparkle {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: christmas-sparkle 1.4s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .christmas-flake {
     display: none;
+  }
+  .christmas-santa,
+  .christmas-santa-glide,
+  .christmas-deer-soar,
+  .christmas-front-stride,
+  .christmas-hind-stride,
+  .christmas-rudolph-glow,
+  .christmas-sparkle {
+    animation: none;
+  }
+  .christmas-santa {
+    transform: translate3d(calc(50vw + 160px), 0, 0);
+    opacity: 1;
   }
 }
