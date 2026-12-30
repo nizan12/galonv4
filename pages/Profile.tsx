@@ -11,6 +11,7 @@ import { UserProfile } from '../types';
 import { useToast } from '../context/ToastContext';
 import { GlassButton } from '@/components/liquid-glass';
 import { GlassInput } from '@/components/liquid-glass/glass-input';
+import AndroidAppBanner from '../components/AndroidAppBanner';
 import { Camera, Eye, EyeOff, Lock, Phone, User as UserIcon, Mail } from 'lucide-react';
 
 interface ProfileProps {
@@ -399,6 +400,10 @@ const Profile: React.FC<ProfileProps> = ({ user, onUpdate, embedded = false }) =
           </div>
         </form>
       </div>
+
+      {user.role === 'student' && (
+        <AndroidAppBanner variant="card" />
+      )}
     </div>
   );
 };

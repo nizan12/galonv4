@@ -6,6 +6,7 @@ import Modal from '../components/Modal';
 import { useToast } from '../context/ToastContext';
 import { useApp } from '../App';
 import { GlassButton } from '@/components/liquid-glass';
+import AndroidAppBanner from '../components/AndroidAppBanner';
 import { Droplets } from 'lucide-react';
 
 const Login: React.FC = () => {
@@ -66,7 +67,8 @@ const Login: React.FC = () => {
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-[#F8F9FB] px-4 py-12">
-      <div className="w-full max-w-sm bg-white border border-slate-200 rounded-2xl p-8 shadow-sm">
+      <div className="w-full max-w-sm flex flex-col items-center">
+        <div className="w-full max-w-sm bg-white border border-slate-200 rounded-2xl p-8 shadow-sm">
         <div className="flex flex-col items-center text-center mb-8">
           <div className="h-11 w-11 rounded-xl bg-blue-600 text-white flex items-center justify-center overflow-hidden mb-4">
             {settings?.logoUrl ? (
@@ -138,6 +140,9 @@ const Login: React.FC = () => {
             Daftar
           </Link>
         </p>
+        </div>
+
+        <AndroidAppBanner variant="compact" />
       </div>
 
       <Modal isOpen={isResetModalOpen} onClose={() => setIsResetModalOpen(false)} title="Reset kata sandi">

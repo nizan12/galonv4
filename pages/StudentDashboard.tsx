@@ -4,6 +4,7 @@ import { doc, getDoc, onSnapshot, updateDoc, collection, addDoc, serverTimestamp
 import { UserProfile, Room, PurchaseHistory, DeliveryOrder, StudentStatus } from '../types';
 import Modal from '../components/Modal';
 import AnimatedSelect from '../components/AnimatedSelect';
+import AndroidAppBanner from '../components/AndroidAppBanner';
 import { useToast } from '../context/ToastContext';
 import { sendWA } from '../utils/whatsapp';
 import { useApp } from '../App';
@@ -661,6 +662,9 @@ const StudentDashboard: React.FC<StudentDashboardProps> = ({ user }) => {
           )}
         </div>
       </div>
+
+      {/* Android mobile app notice */}
+      <AndroidAppBanner variant="banner" dismissible />
 
       {/* Stat row */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
