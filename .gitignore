@@ -15,6 +15,7 @@ dist-ssr
 .env.local
 .env.*.local
 !.env.example
+tools/
 
 # Editor directories and files
 .vscode/*
